@@ -182,7 +182,7 @@ export const milestones: { year: string; title: T; body: T }[] = [
     year: "2017–2024",
     title: { es: "Siete años en TECHO", en: "Seven years at TECHO" },
     body: {
-      es: "Voluntario en TECHO: pasé de voluntario a jefe de cuadrilla, intendente, jefe de colegio y coordinador general del Área de Fondos Regionales.",
+      es: "Voluntario en TECHO: pasé de voluntario a jefe de cuadrilla, intendente, jefe de escuela y coordinador general del Área de Fondos Regionales.",
       en: "Volunteering at TECHO, I went from volunteer to crew leader, quartermaster, school lead and general coordinator of the Regional Funds area.",
     },
   },

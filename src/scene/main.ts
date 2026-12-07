@@ -183,8 +183,11 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   let raf = 0;
   let last = performance.now();
   let time = 0;
+  // adaptive resolution, judged over windows of frames so a few hiccups spread over a long visit
+  // don't add up to a resolution change in the middle of a scroll
+  let windowFrames = 0;
   let slowFrames = 0;
-  let fastFrames = 0;
+  let goodWindows = 0;
   const frame = (now: number) => {
     raf = requestAnimationFrame(frame);
     const dt = Math.min(0.05, (now - last) / 1000);
@@ -225,19 +228,24 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     if (composer) composer.render();
     else renderer.render(scene, camera);
 
-    // adaptive resolution: step down when frames are slow, back up when there is headroom
+    windowFrames++;
     if (dt > 1 / 40) slowFrames++;
-    else if (dt < 1 / 58) fastFrames++;
-    if (slowFrames > 90 && dpr > 0.8) {
-      dpr = Math.max(0.8, dpr - 0.2);
-      renderer.setPixelRatio(dpr);
-      resize();
-      slowFrames = fastFrames = 0;
-    } else if (fastFrames > 600 && dpr < Math.min(window.devicePixelRatio || 1, maxDpr)) {
-      dpr = Math.min(maxDpr, dpr + 0.15);
-      renderer.setPixelRatio(dpr);
-      resize();
-      slowFrames = fastFrames = 0;
+    if (windowFrames >= 240) {
+      if (slowFrames > 150 && dpr > 0.8) {
+        // most of the last window ran under 40 fps
+        dpr = Math.max(0.8, dpr - 0.2);
+        renderer.setPixelRatio(dpr);
+        resize();
+        goodWindows = 0;
+      } else if (slowFrames === 0 && ++goodWindows >= 5 && dpr < Math.min(window.devicePixelRatio || 1, maxDpr)) {
+        dpr = Math.min(maxDpr, dpr + 0.15);
+        renderer.setPixelRatio(dpr);
+        resize();
+        goodWindows = 0;
+      } else if (slowFrames > 0) {
+        goodWindows = 0;
+      }
+      windowFrames = slowFrames = 0;
     }
   };
 
@@ -251,6 +259,9 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     }
   };
   document.addEventListener("visibilitychange", onVisibility);
+
+  // dev only: lets a test read the camera from the console
+  if (import.meta.env.DEV) (window as unknown as { __camera: PerspectiveCamera }).__camera = camera;
 
   rig.jump(opts.getTargetS());
   raf = requestAnimationFrame(frame);

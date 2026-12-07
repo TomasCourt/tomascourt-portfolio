@@ -27,7 +27,12 @@ const camWater = new Float32Array(CW_MAX - CW_MIN + 1);
     camWater[i] = Math.max(sum / n, waterLevel(CW_MIN + i) + 0.5);
   }
 }
-const waterForCamera = (s: number) => camWater[clamp(Math.round(s - CW_MIN), 0, camWater.length - 1)];
+/** Interpolated, so the boat glides instead of stepping a little every metre. */
+const waterForCamera = (s: number) => {
+  const f = clamp(s - CW_MIN, 0, camWater.length - 1.0001);
+  const i = Math.floor(f);
+  return camWater[i] + (camWater[i + 1] - camWater[i]) * (f - i);
+};
 
 /** Height above the water, by place on the river. */
 const HEIGHT: ReadonlyArray<readonly [number, number]> = [
@@ -51,6 +56,10 @@ export class CameraRig {
   private heroTarget = new Vector3();
   private dir = new Vector3();
   private lat = 0;
+  private poiMix = new Vector3();
+  /** the point actually looked at: follows the wanted target smoothly */
+  private look = new Vector3();
+  private lookReady = false;
 
   constructor(
     readonly camera: PerspectiveCamera,
@@ -67,6 +76,7 @@ export class CameraRig {
 
   jump(s: number) {
     this.s = s;
+    this.lookReady = false;
   }
 
   update(targetS: number, dt: number, time: number, reducedMotion: boolean) {
@@ -76,21 +86,28 @@ export class CameraRig {
     this.py += (this.ty - this.py) * damp(2.5, dt);
     const s = this.s;
 
-    // which point of interest are we passing?
-    let poi: POI | null = null;
-    let w = 0;
+    // Points of interest nearby. Blend all of them by weight: picking only the strongest made the
+    // view snap from one bank to the other where two neighbours' weights crossed.
+    let wSum = 0;
+    let miss = 1; // product of (1 - k): the combined pull stays below 1 and changes smoothly
+    let side = 0;
+    this.poiMix.set(0, 0, 0);
     for (const p of this.pois) {
-      const k = (1 - smoothstep(p.range * 0.3, p.range, Math.abs(s - p.s))) * p.strength;
-      if (k > w) {
-        w = k;
-        poi = p;
-      }
+      const d = Math.abs(s - p.s);
+      if (d >= p.range) continue;
+      const k = (1 - smoothstep(p.range * 0.3, p.range, d)) * p.strength;
+      if (k <= 0) continue;
+      wSum += k;
+      miss *= 1 - k;
+      this.poiMix.addScaledVector(p.pos, k);
+      side += p.side * k * (k / Math.max(p.strength, 0.01));
     }
+    const w = 1 - miss;
 
     const camS = Math.max(s - BACK, HERO_AT);
     const f = frameAt(camS);
     const R = halfWidth(camS);
-    const wantLat = poi ? -poi.side * Math.min(R * 0.45, 7) * (w / Math.max(poi.strength, 0.01)) : 0;
+    const wantLat = wSum > 0 ? -Math.min(R * 0.45, 7) * (side / wSum) : 0;
     this.lat += (wantLat - this.lat) * damp(1.5, dt);
 
     const heroW = 1 - smoothstep(0, S.origin, s);
@@ -109,7 +126,15 @@ export class CameraRig {
     const ahead = s + 12;
     const fa = frameAt(ahead);
     this.target.set(fa.x, waterForCamera(ahead) + keyed(HEIGHT, s) * 0.42, fa.z);
-    if (poi) this.target.lerp(poi.pos, w);
+    if (wSum > 0) this.target.lerp(this.poiMix.multiplyScalar(1 / wSum), w);
+    // ease the gaze towards the wanted point so any remaining kink in the path is smoothed out
+    if (!this.lookReady || reducedMotion) {
+      this.look.copy(this.target);
+      this.lookReady = true;
+    } else {
+      this.look.lerp(this.target, damp(5, dt));
+    }
+    this.target.copy(this.look);
 
     // blend from the hero shot (looking back up at the peak) by turning, not by sliding the target
     this.dir.copy(this.target).sub(this.pos).normalize();
