@@ -52,6 +52,7 @@ Tomás Court's portfolio: a scroll-driven trip down a river in 3D. The river sta
 
 - His phone number is shown once, in the contact card (`profile.phone` in `site.ts`), and in the CV PDF. He approved both on 2026-12-07. Do not add it anywhere else, such as the JSON-LD or the meta tags.
 - Do not publish the scanned degree certificates from the old `personal-web` repo.
+- Amway: he asked for it to be removed completely (2026-12-07). Do not mention it anywhere on the site, even if it shows up in his CV or LinkedIn.
 - Un Pituto: do not compare it with other products, and do not mention his coworkers' projects.
 - The Right Life: reveal little. Its images are AI-generated concept art and must stay labelled as concept art.
 - Lontra: no link while it is in private beta. Do not name the AI provider, prices or user numbers, do not say it reads email, and do not say it applies "on its own".

@@ -166,10 +166,10 @@ export const milestones: { year: string | T; title: T; body: T }[] = [
   },
   {
     year: { es: "Básica", en: "Grade school" },
-    title: { es: "Dos veces mejor compañero", en: "Best classmate, twice" },
+    title: { es: "Amigo de todos", en: "Friends with everyone" },
     body: {
-      es: "En básica salí mejor compañero dos veces. Fue un honor poder representar eso para mis compañeros.",
-      en: "In grade school I was named best classmate twice. It was an honour to stand for that among my classmates.",
+      es: "Nunca tuve un grupo definido en el curso: me llevaba con todos. Dos veces me tocó el premio al mejor compañero, pero lo que me quedó fue otra cosa: el respeto, que sigue siendo la base de cómo soy.",
+      en: "I never belonged to one group in my class; I got along with everyone. Twice I ended up with the best-classmate award, but what stayed with me was something else: respect, which is still the core of who I am.",
     },
   },
   {
@@ -202,14 +202,6 @@ export const milestones: { year: string | T; title: T; body: T }[] = [
     body: {
       es: "Entré a la Universidad Adolfo Ibáñez a estudiar Ingeniería Civil en Computación e Ingeniería Civil Industrial al mismo tiempo. Me titulé de ambas en 2025.",
       en: "I started Computer Engineering and Industrial Engineering at the same time at Universidad Adolfo Ibáñez, and earned both professional degrees in 2025.",
-    },
-  },
-  {
-    year: "2019–2020",
-    title: { es: "Medio año vendiendo en Amway", en: "Six months selling for Amway" },
-    body: {
-      es: "Con mi gemelo nos metimos a la venta directa en Amway. Aprendimos a vender de verdad y creí que ahí estaba la libertad financiera. Spoiler: todavía no.",
-      en: "My twin and I tried direct sales with Amway. We learned how to really sell, and I believed financial freedom was right there. Spoiler: not yet.",
     },
   },
 ];

@@ -29,10 +29,9 @@ No publicar los títulos escaneados ni el teléfono.
 | Año aprox. | Hito |
 |---|---|
 | 2008 | En primero básico quería ser pintor: hacía dibujos y los vendía. |
-| Básica | Salió mejor compañero dos veces; "fue un honor poder representar eso para mis compañeros" (2026-12-07). No dio los años exactos, por eso la tarjeta dice "Básica" en vez de un año. |
+| Básica | Salió mejor compañero dos veces. Le sonó sobrado como titular, así que la tarjeta se llama "Amigo de todos": nunca tuvo un grupo definido, se llevaba con todos, y lo que le quedó es el respeto, "la base de mi forma de ser" (2026-12-07). El premio va como detalle, no como titular. No dio los años exactos, por eso la tarjeta dice "Básica" en vez de un año. |
 | ~2013 | Durante varios años vendió Kojak y dulces en el colegio, aunque las reglas no lo permitían. |
 | 2017-2019 | Primero y segundo medio: Taller de Razonamiento Matemático de la Pontificia Universidad Católica (para escolares destacados en matemáticas). Viajaba al campus siendo escolar; se quedó el segundo año por el desafío y la gente. En 2018 o 2019 fue a eventos como el Maker Camp de la UDD (no recuerda los otros), siempre buscando tecnologías nuevas: Arduino, software, impresión 3D. Pidió ponerlo junto al taller (2026-12-07), así que es una sola tarjeta: "Aprender más allá de la sala". |
-| 2019-2020 | Medio año en Amway (venta directa multinivel de productos de limpieza) con su gemelo. Aprendió a vender; creyó que ahí estaba la libertad financiera. "Spoiler: no lo lograríamos todavía." |
 | 2024 | Didáctate nace al salir de la universidad. |
 
 ## CV actualizado
