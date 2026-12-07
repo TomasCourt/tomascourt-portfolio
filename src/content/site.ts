@@ -192,8 +192,8 @@ export const milestones: { year: string | T; title: T; body: T }[] = [
     year: "2017–2024",
     title: { es: "Siete años en TECHO", en: "Seven years at TECHO" },
     body: {
-      es: "Empecé como un voluntario más, construyendo viviendas junto a familias en campamentos, y con los años pasé a organizar a otros. Me quedo con la imagen de gente que no se conocía trabajando codo a codo por una familia. Mi trabajo era que eso pasara más veces y que cada voluntario volviera a casa con ganas de repetir.",
-      en: "I started as just another volunteer, building homes alongside families in informal settlements, and over the years moved on to organising others. What stays with me is people who had never met working side by side for one family. My job was to make that happen more often, and to send every volunteer home wanting to come back.",
+      es: "Construí viviendas en campamentos, junto a las familias que iban a vivir en ellas. Con los años pasé a liderar a los voluntarios, siempre con la misma convicción: toda familia merece un lugar digno donde vivir.",
+      en: "I built homes in informal settlements, alongside the families who would live in them. Over the years I went on to lead the volunteers, always with the same conviction: every family deserves a decent place to live.",
     },
   },
   {
