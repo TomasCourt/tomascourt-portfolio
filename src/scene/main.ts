@@ -12,6 +12,7 @@ import {
   SRGBColorSpace,
   Vector2,
   WebGLRenderer,
+  type Object3D,
 } from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
@@ -126,6 +127,23 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   };
   resize();
   window.addEventListener("resize", resize);
+
+  // Warm-up: draw the whole world once with culling off, while the loader still covers the canvas,
+  // so every buffer, texture and shader is already on the GPU. Without this, jumping far down the
+  // river from the nav stalls for a moment the first time each stretch comes into view.
+  {
+    const unculled: Object3D[] = [];
+    scene.traverse((o) => {
+      if (o.frustumCulled) {
+        o.frustumCulled = false;
+        unculled.push(o);
+      }
+    });
+    if (composer) composer.render();
+    else renderer.render(scene, camera);
+    for (const o of unculled) o.frustumCulled = true;
+    await nextFrame();
+  }
 
   // pointer: parallax and picking
   const ray = new Raycaster();
