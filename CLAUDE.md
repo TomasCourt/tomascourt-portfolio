@@ -50,7 +50,7 @@ Tomás Court's portfolio: a scroll-driven trip down a river in 3D. The river sta
 
 ## Content rules from Tomás
 
-- Do not publish his phone number anywhere on the site. The CV PDF in `public/cv/` includes it, and he has been told.
+- His phone number is shown once, in the contact card (`profile.phone` in `site.ts`), and in the CV PDF. He approved both on 2026-12-07. Do not add it anywhere else, such as the JSON-LD or the meta tags.
 - Do not publish the scanned degree certificates from the old `personal-web` repo.
 - Un Pituto: do not compare it with other products, and do not mention his coworkers' projects.
 - The Right Life: reveal little. Its images are AI-generated concept art and must stay labelled as concept art.

@@ -392,6 +392,19 @@ button {
 
 .beat--end {
   min-height: 130vh;
+  align-items: flex-end;
+  padding-bottom: 0;
+}
+
+/* the page ends with this section, so centre the card in its last screen, which is what the
+   reader sees at the bottom of the scroll */
+.end__stage {
+  width: 100%;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 84px 0 24px;
 }
 
 .card,
@@ -976,7 +989,21 @@ button {
   align-items: center;
   justify-content: center;
   gap: 14px;
-  margin: 26px 0 18px;
+  margin: 26px 0 10px;
+}
+
+.contact__phone {
+  display: inline-block;
+  margin-bottom: 24px;
+  font-size: 17px;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-dim);
+  text-decoration: none;
+}
+
+.contact__phone:hover {
+  color: var(--ink);
 }
 
 .contact__email {
@@ -1174,6 +1201,22 @@ button {
   }
   .beat--short {
     min-height: 96vh;
+  }
+  .end__stage {
+    display: contents;
+  }
+  .beat.beat--end {
+    padding-bottom: 3vh;
+  }
+  .contact {
+    gap: 10px;
+    margin: 18px 0 8px;
+  }
+  .contact__phone {
+    margin-bottom: 14px;
+  }
+  .contact__links {
+    margin-bottom: 18px;
   }
   .beat--hero {
     min-height: 100svh;

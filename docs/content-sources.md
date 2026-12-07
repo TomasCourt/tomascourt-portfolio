@@ -39,7 +39,7 @@ No publicar los títulos escaneados ni el teléfono.
 
 `Desktop/Informatica/main_claude_code/Tomas-Court-CV.pdf` (diciembre 2026). Copia pública en `public/cv/tomas-court-cv.pdf`.
 Trae YOM (Software Engineer, jul 2026 - hoy), Didáctate (CTO y fundador, sep 2024 - jun 2026), Tecton, TRES60, educación UAI y voluntariado en TECHO (2017-2024) y TTVV UAI (2022).
-**Ojo:** el PDF incluye su teléfono. El sitio no muestra el teléfono en ninguna otra parte.
+El PDF incluye su teléfono. El 2026-12-07 Tomás lo aprobó y pidió que el número también aparezca al final del sitio, así que está en la tarjeta de contacto como enlace `tel:`. No va en ninguna otra parte.
 
 ## Otros repos revisados
 
@@ -78,4 +78,8 @@ Las dos últimas van en "Lo que me mueve fuera del código", junto a la mención
 ## Pendiente de Tomás
 
 - Fotos de pitches y eventos (y en qué evento fue cada pitch).
-- Confirmar que se puede mostrar el nombre del barco real en Hope ("GATITO", "PAIMPOL").
+
+## Confirmado por Tomás (2026-12-07)
+
+- El barco de Hope es el Gatito: se puede mostrar el nombre en `hope-1.jpg`.
+- The Right Life queda tal como está, rotulada como arte conceptual. Leyó todo el sitio y lo aprobó.

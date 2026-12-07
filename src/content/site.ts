@@ -13,6 +13,8 @@ export const profile = {
   } as T,
   location: "Santiago, Chile",
   email: "tomascourtp18@gmail.com",
+  phone: "+56997097103",
+  phoneDisplay: "+56 9 9709 7103",
   linkedin: "https://www.linkedin.com/in/tomascourt/",
   github: "https://github.com/TomasCourt",
   cv: "/cv/tomas-court-cv.pdf",

@@ -293,6 +293,7 @@ const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title,
   </section>
 
   <section class="beat beat--end" id="contacto" data-s={S.mouth} data-side="center">
+    <div class="end__stage">
     <article class="card card--contact reveal">
       <p class="kicker">{t(chapters.contact.kicker)}</p>
       <h2>{t(chapters.contact.title)}</h2>
@@ -303,6 +304,7 @@ const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title,
           {t(ui.copy)}
         </button>
       </div>
+      <a class="contact__phone" href={`tel:${profile.phone}`}>{profile.phoneDisplay}</a>
       <div class="contact__links">
         <a class="pill" href={profile.linkedin} target="_blank" rel="noopener">LinkedIn ↗</a>
         <a class="pill" href={profile.github} target="_blank" rel="noopener">GitHub ↗</a>
@@ -310,6 +312,7 @@ const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title,
       </div>
       <p class="footnote">{t(ui.footer)} © {new Date().getFullYear()} {profile.name}.</p>
     </article>
+    </div>
   </section>
 </main>
 
