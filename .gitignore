@@ -1,0 +1,21 @@
+# build output
+dist/
+.astro/
+.vercel/
+
+# dependencies
+node_modules/
+
+# logs
+npm-debug.log*
+
+# environment
+.env
+.env.*
+
+# raw media lives outside the repo; only web-encoded files go in public/media
+media-src/
+
+# os
+.DS_Store
+Thumbs.db

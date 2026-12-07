@@ -1,0 +1,38 @@
+// Where things sit along the river, in metres of arc length (s) from the spring.
+// Shared by the 3D scene and the HTML: every text card carries a data-s, and the camera
+// reaches that point of the river when the card reaches the middle of the screen.
+
+export const S = {
+  hero: 0,
+  origin: 110,
+  path: 165,
+  milestonesFrom: 215,
+  milestonesTo: 545,
+  docksIntro: 615,
+  /** One village per company, oldest upstream, most recent downstream. */
+  docks: [710, 960, 1210, 1460],
+  howIWork: 1690,
+  lanternsIntro: 1860,
+  lanternsFrom: 1940,
+  lanternsTo: 2330,
+  cinemaIntro: 2400,
+  screensFrom: 2475,
+  screenStep: 95,
+  away: 2665,
+  mouth: 2790,
+  lighthouse: 2735,
+  end: 2930,
+} as const;
+
+/** River banks: +1 is the right bank looking downstream, -1 the left one. */
+export const DOCK_SIDES = [1, -1, 1, -1] as const;
+
+function spread(index: number, count: number, from: number, to: number) {
+  if (count <= 1) return (from + to) / 2;
+  return from + ((to - from) * index) / (count - 1);
+}
+
+export const milestoneS = (index: number, count: number) => spread(index, count, S.milestonesFrom, S.milestonesTo);
+export const lanternS = (index: number, count: number) => spread(index, count, S.lanternsFrom, S.lanternsTo);
+export const screenS = (index: number) => S.screensFrom + S.screenStep * index;
+export const dockS = (index: number) => S.docks[index] ?? S.docks[S.docks.length - 1] + 250 * (index - S.docks.length + 1);

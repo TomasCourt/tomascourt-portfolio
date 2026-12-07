@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="NowInvest">
+  <title>NowInvest</title>
+  <!-- Tile -->
+  <rect width="64" height="64" rx="5.25" fill="#0B2B26"/>
+  <!-- Playhead "ahora" -->
+  <line x1="44.35" y1="0" x2="44.35" y2="64" stroke="#23A979" stroke-width="0.96"/>
+  <!-- Price action -->
+  <polyline points="6.66,48.83 16.90,36.61 31.17,46.85 44.35,28.10 57.15,12.35"
+            fill="none" stroke="#EBF1F0" stroke-width="2.30"
+            stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Punto vivo + anillo de pulso -->
+  <circle cx="44.35" cy="28.10" r="4.83" fill="none" stroke="#00F5A0" stroke-width="0.83"/>
+  <circle cx="44.35" cy="28.10" r="3.33" fill="#00F5A0"/>
+</svg>

@@ -1,0 +1,75 @@
+# Fuentes de contenido
+
+Bitácora de lo que Tomás va pasando para el portfolio: de dónde sale cada cosa y qué decisiones se tomaron.
+El sitio lee el contenido final desde `src/content/`; este archivo es solo el registro.
+
+## Videos de pitch
+
+| Proyecto | Archivo original (fuera del repo) | Año aprox. | Notas |
+|---|---|---|---|
+| Loomwool | `Desktop/Videos/Pitch_Loomwool.mp4` | ~2021 | Proyecto que nace de su mamá: comunidades que tejen, actividad que ayuda a cuerpo y mente, con un sistema de tejido muy fácil que cualquiera puede usar. |
+| Un Pituto | `Desktop/Videos/Video1_1.2.mp4` | ~2022 | Hecho con su gemelo. Plataforma que conecta a quien necesita una tarea (ordenar una bodega, pintar una pared, ayudar a un adulto mayor con el computador, hacer un trámite) con quien quiere ganarse unas lucas haciéndola. **No** compararlo con otros productos ni mencionar proyectos de sus compañeros de trabajo. |
+
+## Proyectos sin video
+
+| Proyecto | Fuente | Año aprox. | Notas |
+|---|---|---|---|
+| NowInvest | Logo copiado de `Documents/GitHub/stock-analyzer/frontend/public/logo-mark.svg` (solo lectura; no tocar ese repo) | 2026 | Con su socio Diego Cornejo, desde los primeros meses de 2026. Bot que invierte de forma autónoma en acciones del S&P 500: modelos de machine learning y muchas métricas técnicas para estimar si una acción sube en 5 semanas, con un portafolio diversificado. |
+| Loop | Logo enviado por Gmail (cuenta personal), `public/media/projects/loop.png` | ~2020 | App-manual para que cualquier emprendedor (no solo startups) sepa cómo hacer cada cosa para levantar su empresa: registrar una marca, armar la cadena de suministro y la fabricación, contabilidad, primeros trabajadores. Quedó en etapa de ideas: lo dejaron por Un Pituto. El logo dice "Asesoramiento y optimización de empresas". |
+
+Los originales no entran al repo. Se codifican para web (H.264, 720p) en `public/media/`.
+
+## Portfolio anterior
+
+Repo `TomasCourt/personal-web` (React + Vite, estaba en AWS). De ahí salen el perfil, la experiencia (Didáctate, Constructora Tecton, TRES60), la educación (UAI) y las habilidades.
+No publicar los títulos escaneados ni el teléfono.
+
+## Hitos de vida (los cuenta Tomás, 2026-12-06)
+
+| Año aprox. | Hito |
+|---|---|
+| 2008 | En primero básico quería ser pintor: hacía dibujos y los vendía. |
+| ~2013 | Durante varios años vendió Kojak y dulces en el colegio, aunque las reglas no lo permitían. |
+| 2017-2018 | Primero y segundo medio: Taller de Razonamiento Matemático de la Pontificia Universidad Católica (para escolares destacados en matemáticas). Viajaba al campus siendo escolar; se quedó el segundo año por el desafío y la gente. |
+| 2019-2020 | Medio año en Amway (venta directa multinivel de productos de limpieza) con su gemelo. Aprendió a vender; creyó que ahí estaba la libertad financiera. "Spoiler: no lo lograríamos todavía." |
+| 2024 | Didáctate nace al salir de la universidad. |
+
+## CV actualizado
+
+`Desktop/Informatica/main_claude_code/Tomas-Court-CV.pdf` (diciembre 2026). Copia pública en `public/cv/tomas-court-cv.pdf`.
+Trae YOM (Software Engineer, jul 2026 - hoy), Didáctate (CTO y fundador, sep 2024 - jun 2026), Tecton, TRES60, educación UAI y voluntariado en TECHO (2017-2024) y TTVV UAI (2022).
+**Ojo:** el PDF incluye su teléfono. El sitio no muestra el teléfono en ninguna otra parte.
+
+## Otros repos revisados
+
+- `TomasCourt/new-job-project` (Lontra): agente de búsqueda laboral. La persona cuenta su vida una vez, se arma una knowledge base, un agente postula y todo queda en un CRM tipo funnel. Se despliega en `lontra.tomascourt.com`.
+- `TomasCourt/the_right_life`: MMORPG para PC en Unreal Engine 5.8, con su hermano mayor Nicolás Court (ideas y diseño) y Tomás (técnica). Partió en noviembre de 2026; lanzamiento en unos dos años. Tomás pidió no revelar mucho.
+- didactate.com no respondió al revisarlo (2026-12-06).
+
+## Imágenes de proyectos
+
+| Archivo | Origen | Notas |
+|---|---|---|
+| `hope-1.jpg` | `Documents/GitHub/hope/scripts/out/oceanis-411-02-a-vela.png` | Oceanis 411 ciñendo. En la popa se lee "GATITO" y "PAIMPOL": el modelo está copiado de un barco real. |
+| `hope-2.jpg` | `hope/scripts/out/02-navegando.png` | Plano aéreo con estela. |
+| `hope-3.jpg` | `hope/scripts/out/laser-04-trasluchada.png` | Laser (ILCA 7) tras una trasluchada. |
+| `the-right-life-1.jpg` | repo `the_right_life`, `art/spaces/dungeon_01/quarry-mouth-v1.png` (Git LFS) | Entrada de la cantera al atardecer. |
+| `the-right-life-2.jpg` | repo `the_right_life`, `art/spaces/great_portal/approach-v1.png` (Git LFS) | Portal de roca al final de un camino de bosque. |
+
+Las capturas de Hope son del juego e incluyen el HUD. Las de The Right Life son **arte conceptual generado con IA** (no capturas del motor ni pintura a mano); el sitio las rotula "Arte conceptual del mundo".
+Se descartaron imágenes con spoilers (jefes, atlas del mundo, todas las razas) o con textos y medidas.
+
+## Fotos de Tomás (Gmail personal, "Foto mía para mi", 2026-12-06)
+
+Pidió usar las tres. Recortadas y sin metadatos EXIF en `public/media/me/`:
+
+- `tomas.jpg`: retrato limpio (lo usó en una presentación). Va en "Quién soy".
+- `windsurf.jpg`: saliendo a navegar en windsurf.
+- `velero.jpg`: al timón de un velero. A Tomás le gusta navegar.
+
+Las dos últimas van en "Lo que me mueve fuera del código", junto a la mención de que hacía beats y videos.
+
+## Pendiente de Tomás
+
+- Fotos de pitches y eventos (y en qué evento fue cada pitch).
+- Confirmar que se puede mostrar el nombre del barco real en Hope ("GATITO", "PAIMPOL").

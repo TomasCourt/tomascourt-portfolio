@@ -1,0 +1,321 @@
+---
+import { tagEn,
+  chapters,
+  experience,
+  milestones,
+  pitches,
+  principles,
+  profile,
+  stack,
+  ui,
+  visibleProjects,
+  type Lang,
+  type T,
+} from "../content/site";
+import { DOCK_SIDES, dockS, lanternS, milestoneS, S, screenS } from "../scene/layout";
+import type { SceneData } from "../scene/landmarks";
+
+interface Props {
+  lang: Lang;
+}
+const { lang } = Astro.props;
+const t = (x: T) => x[lang];
+
+const sceneData: SceneData = {
+  milestones: milestones.map((m) => ({ year: m.year, title: t(m.title) })),
+  companies: experience.map((e) => ({ id: e.id, name: e.company, sign: t(e.sign), accent: e.accent })),
+  projects: visibleProjects.map((p) => ({ id: p.id, name: p.name, year: p.year })),
+  pitches: pitches.map((p) => ({
+    id: p.id,
+    title: p.title,
+    year: p.year,
+    poster: p.video.poster,
+    loop: p.video.loop,
+    aspect: p.video.aspect,
+  })),
+};
+
+// The card goes on the opposite side of whatever the camera is looking at on the bank.
+const awayFrom = (bank: number) => (bank > 0 ? "left" : "right");
+const nav = [
+  { href: "#origen", label: t(ui.nav.origin) },
+  { href: "#trayectoria", label: t(ui.nav.path) },
+  { href: "#experiencia", label: t(ui.nav.work) },
+  { href: "#proyectos", label: t(ui.nav.projects) },
+  { href: "#pitches", label: t(ui.nav.pitches) },
+  { href: "#contacto", label: t(ui.nav.contact) },
+];
+const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title, ...p.video }]));
+---
+
+<canvas id="scene" aria-hidden="true"></canvas>
+<div class="veil" aria-hidden="true"></div>
+
+<div class="loader" id="loader" role="status" aria-live="polite">
+  <div class="loader__inner">
+    <svg class="loader__mark" viewBox="0 0 64 64" aria-hidden="true">
+      <path d="M8 40c8-6 14-6 22 0s14 6 22 0" />
+      <path d="M8 50c8-6 14-6 22 0s14 6 22 0" />
+      <path d="M22 26l10-14 10 14" />
+    </svg>
+    <p class="loader__label">{t(ui.loading)}</p>
+    <div class="loader__bar"><span id="loader-bar"></span></div>
+  </div>
+</div>
+
+<a class="skip" href="#contacto">{t(ui.skip)}</a>
+
+<header class="topbar">
+  <a class="wordmark" href="#top" data-nav>{profile.name}</a>
+  <nav class="nav" aria-label={lang === "es" ? "Secciones" : "Sections"}>
+    {nav.map((n) => <a href={n.href} data-nav>{n.label}</a>)}
+  </nav>
+  <div class="topbar__actions">
+    <a class="pill" href={profile.cv} download>{t(ui.cv)}</a>
+    <a class="pill pill--ghost" href={ui.langHref[lang]} hreflang={lang === "es" ? "en" : "es"} lang={lang === "es" ? "en" : "es"}>
+      {lang === "es" ? "EN" : "ES"}
+    </a>
+  </div>
+</header>
+
+<aside class="rail" aria-hidden="true">
+  <div class="rail__track"><span class="rail__fill" id="rail-fill"></span></div>
+  <ol class="rail__marks">
+    {nav.map((n) => <li data-target={n.href}><span>{n.label}</span></li>)}
+  </ol>
+</aside>
+
+<main id="story">
+  <section class="beat beat--hero" id="top" data-s={S.hero}>
+    <div class="hero">
+      <p class="hero__eyebrow">{t(profile.role)} · {profile.location}</p>
+      <h1 class="hero__name">Tomás <em>Court</em></h1>
+      <p class="hero__lede">{t(profile.tagline)}</p>
+    </div>
+    <div class="scroll-hint" aria-hidden="true"><span></span>{t(ui.scrollHint)}</div>
+  </section>
+
+  <section class="beat" id="origen" data-s={S.origin} data-side="left">
+    <article class="card card--origin reveal">
+      <div class="origin__head">
+        <img class="portrait" src={profile.portrait} alt={t(ui.portraitAlt)} width="104" height="104" decoding="async" />
+        <div>
+          <p class="kicker">{t(chapters.origin.kicker)}</p>
+          <h2>{t(chapters.origin.title)}</h2>
+        </div>
+      </div>
+      {chapters.origin.body.map((p) => <p>{t(p)}</p>)}
+    </article>
+  </section>
+
+  <section class="beat" id="trayectoria" data-s={S.path} data-side="right">
+    <article class="card reveal">
+      <p class="kicker">{t(chapters.path.kicker)}</p>
+      <h2>{t(chapters.path.title)}</h2>
+      {chapters.path.body.map((p) => <p>{t(p)}</p>)}
+    </article>
+  </section>
+
+  {
+    milestones.map((m, i) => (
+      <section class="beat beat--short" data-s={milestoneS(i, milestones.length)} data-side={awayFrom(i % 2 === 0 ? -1 : 1)}>
+        <article class="card card--mini reveal">
+          <p class="year">{m.year}</p>
+          <h3>{t(m.title)}</h3>
+          <p>{t(m.body)}</p>
+        </article>
+      </section>
+    ))
+  }
+
+  <section class="beat" id="experiencia" data-s={S.docksIntro} data-side="left">
+    <article class="card reveal">
+      <p class="kicker">{t(chapters.work.kicker)}</p>
+      <h2>{t(chapters.work.title)}</h2>
+      {chapters.work.body.map((p) => <p>{t(p)}</p>)}
+    </article>
+  </section>
+
+  {
+    experience.map((job, i) => (
+      <section class="beat" id={`job-${job.id}`} data-s={dockS(i)} data-side={awayFrom(DOCK_SIDES[i % 4])}>
+        <article class="card card--job reveal" style={`--job-accent:${job.accent}`}>
+          <header class="job__head">
+            <p class="job__period">
+              {job.current && <span class="now">{t(ui.now)}</span>}
+              {t(job.period)}
+            </p>
+            <h3 class="job__company">{job.company}</h3>
+            <p class="job__role">{t(job.role)}</p>
+          </header>
+          <p class="job__summary">{t(job.summary)}</p>
+          <ul class="job__bullets">
+            {job.bullets.map((b) => <li>{t(b)}</li>)}
+          </ul>
+        </article>
+      </section>
+    ))
+  }
+
+  <section class="beat beat--wide" id="como-trabajo" data-s={S.howIWork} data-side="center">
+    <article class="card card--wide reveal">
+      <p class="kicker">{t(chapters.how.kicker)}</p>
+      <h2>{t(chapters.how.title)}</h2>
+      <div class="principles">
+        {
+          principles.map((p, i) => (
+            <div class="principle">
+              <span class="principle__n">{String(i + 1).padStart(2, "0")}</span>
+              <h3>{t(p.title)}</h3>
+              <p>{t(p.body)}</p>
+            </div>
+          ))
+        }
+      </div>
+      <ul class="chips" aria-label="Stack">
+        {stack.map((s) => <li>{s}</li>)}
+      </ul>
+    </article>
+  </section>
+
+  <section class="beat" id="proyectos" data-s={S.lanternsIntro} data-side="left">
+    <article class="card reveal">
+      <p class="kicker">{t(chapters.projects.kicker)}</p>
+      <h2>{t(chapters.projects.title)}</h2>
+      {chapters.projects.body.map((p) => <p>{t(p)}</p>)}
+    </article>
+  </section>
+
+  {
+    visibleProjects.map((p, i) => (
+      <section class="beat beat--short" id={`project-${p.id}`} data-s={lanternS(i, visibleProjects.length)} data-side={awayFrom(i % 2 === 0 ? 1 : -1)}>
+        <article class="card card--project reveal">
+          {p.image && (
+            <figure class={`project__media${p.image.endsWith(".svg") || p.image.endsWith(".png") ? " project__media--logo" : ""}`}>
+              <img class="project__img" src={p.image} alt={p.caption ? `${p.name}: ${t(p.caption)}` : ""} loading="lazy" decoding="async" />
+              {p.caption && <figcaption class="project__caption">{t(p.caption)}</figcaption>}
+              {p.gallery && p.gallery.length > 1 && (
+                <div class="project__thumbs">
+                  {p.gallery.map((src, k) => (
+                    <button type="button" class={k === 0 ? "is-active" : undefined} data-src={src} aria-label={`${t(ui.showImage)} ${k + 1}`} aria-pressed={k === 0 ? "true" : "false"}>
+                      <img src={src} alt="" loading="lazy" decoding="async" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </figure>
+          )}
+          <div class="project__body">
+            <p class="project__meta">
+              <span>{p.year}</span>
+              <span>{t(p.role)}</span>
+            </p>
+            <h3>{p.name}</h3>
+            <p>{t(p.summary)}</p>
+            <p class="project__status">{t(p.status)}</p>
+            <ul class="chips chips--small">
+              {p.tags.map((tag) => <li>{lang === "en" ? (tagEn[tag] ?? tag) : tag}</li>)}
+            </ul>
+            {p.link && (
+              <a class="link" href={p.link} target="_blank" rel="noopener">
+                {t(ui.visit)} ↗
+              </a>
+            )}
+          </div>
+        </article>
+      </section>
+    ))
+  }
+
+  <section class="beat" id="pitches" data-s={S.cinemaIntro} data-side="right">
+    <article class="card reveal">
+      <p class="kicker">{t(chapters.pitches.kicker)}</p>
+      <h2>{t(chapters.pitches.title)}</h2>
+      {chapters.pitches.body.map((p) => <p>{t(p)}</p>)}
+    </article>
+  </section>
+
+  {
+    pitches.map((p, i) => (
+      <section class="beat" id={`pitch-${p.id}`} data-s={screenS(i)} data-side={awayFrom(i % 2 === 0 ? -1 : 1)}>
+        <article class="card card--pitch reveal">
+          <button class={`pitch__poster${p.video.aspect < 1 ? " pitch__poster--tall" : ""}`} type="button" data-pitch={p.id} aria-label={`${t(ui.watch)}: ${p.title}`}>
+            <img src={p.video.poster} alt="" loading="lazy" decoding="async" />
+            <span class="pitch__play" aria-hidden="true">
+              <svg viewBox="0 0 24 24">
+                <path d="M8 5.5v13l11-6.5z" />
+              </svg>
+            </span>
+          </button>
+          <div>
+            <p class="project__meta">
+              <span>{p.year}</span>
+            </p>
+            <h3>{p.title}</h3>
+            <p>{t(p.summary)}</p>
+            <button class="pill" type="button" data-pitch={p.id}>
+              ▶ {t(ui.watch)}
+            </button>
+          </div>
+        </article>
+      </section>
+    ))
+  }
+
+  <section class="beat" id="fuera-del-codigo" data-s={S.away} data-side="left">
+    <article class="card card--away reveal">
+      <div class="away__text">
+        <p class="kicker">{t(chapters.away.kicker)}</p>
+        <h2>{t(chapters.away.title)}</h2>
+        {chapters.away.body.map((p) => <p>{t(p)}</p>)}
+      </div>
+      <div class="snaps">
+        {
+          chapters.away.photos.map((ph) => (
+            <figure class="snap">
+              <img src={ph.src} alt={t(ph.caption)} width="512" height="640" loading="lazy" decoding="async" />
+              <figcaption>{t(ph.caption)}</figcaption>
+            </figure>
+          ))
+        }
+      </div>
+    </article>
+  </section>
+
+  <section class="beat beat--end" id="contacto" data-s={S.mouth} data-side="center">
+    <article class="card card--contact reveal">
+      <p class="kicker">{t(chapters.contact.kicker)}</p>
+      <h2>{t(chapters.contact.title)}</h2>
+      {chapters.contact.body.map((p) => <p>{t(p)}</p>)}
+      <div class="contact">
+        <a class="contact__email" href={`mailto:${profile.email}`}>{profile.email}</a>
+        <button class="pill pill--ghost" type="button" id="copy-email" data-email={profile.email} data-copied={t(ui.copied)}>
+          {t(ui.copy)}
+        </button>
+      </div>
+      <div class="contact__links">
+        <a class="pill" href={profile.linkedin} target="_blank" rel="noopener">LinkedIn ↗</a>
+        <a class="pill" href={profile.github} target="_blank" rel="noopener">GitHub ↗</a>
+        <a class="pill" href={profile.cv} download>{t(ui.cv)}</a>
+      </div>
+      <p class="footnote">{t(ui.footer)} © {new Date().getFullYear()} {profile.name}.</p>
+    </article>
+  </section>
+</main>
+
+<p class="no-webgl-note" role="note">{t(ui.noWebgl)}</p>
+
+<dialog class="player" id="player" aria-label="Pitch">
+  <div class="player__frame">
+    <video id="player-video" controls playsinline preload="none"></video>
+    <button class="player__close" type="button" id="player-close" aria-label={t(ui.close)}>×</button>
+  </div>
+</dialog>
+
+<script type="application/json" id="scene-data" set:html={JSON.stringify(sceneData)} />
+<script type="application/json" id="pitch-data" set:html={JSON.stringify(pitchJson)} />
+
+<script>
+  import { boot } from "../scripts/app";
+  boot();
+</script>

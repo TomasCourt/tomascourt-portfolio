@@ -1,0 +1,253 @@
+// Page behaviour: maps scroll position to a place on the river, smooth scrolling, navigation,
+// the pitch player, and starting the 3D scene (loaded after the text is already usable).
+
+import Lenis from "lenis";
+import "lenis/dist/lenis.css";
+import type { PickType, SceneData } from "../scene/landmarks";
+import { S } from "../scene/layout";
+
+interface Anchor {
+  y: number;
+  s: number;
+}
+
+const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
+
+function webglAvailable() {
+  try {
+    const c = document.createElement("canvas");
+    return !!(c.getContext("webgl2") || c.getContext("webgl"));
+  } catch {
+    return false;
+  }
+}
+
+export function boot() {
+  const root = document.documentElement;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (reduced) root.classList.add("reduced-motion");
+  const story = document.getElementById("story")!;
+
+  // ---------------------------------------------------------------------------
+  // scroll position -> metres along the river
+  let anchors: Anchor[] = [];
+  let maxScroll = 1;
+  const sectionCenter = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    return r.top + window.scrollY + r.height / 2 - window.innerHeight / 2;
+  };
+  const buildAnchors = () => {
+    maxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    const els = Array.from(story.querySelectorAll<HTMLElement>("[data-s]"));
+    const pts = els.map((el) => ({ y: clamp(sectionCenter(el), 0, maxScroll), s: Number(el.dataset.s) }));
+    if (pts.length) pts[0].y = 0;
+    pts.push({ y: maxScroll, s: Math.max(S.end, pts[pts.length - 1]?.s ?? 0) });
+    pts.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < pts.length; i++) pts[i].s = Math.max(pts[i].s, pts[i - 1].s);
+    anchors = pts;
+    layoutRail();
+  };
+  const sAt = (y: number) => {
+    if (!anchors.length) return 0;
+    if (y <= anchors[0].y) return anchors[0].s;
+    for (let i = 1; i < anchors.length; i++) {
+      const a = anchors[i - 1];
+      const b = anchors[i];
+      if (y <= b.y) {
+        const t = b.y > a.y ? (y - a.y) / (b.y - a.y) : 1;
+        return a.s + (b.s - a.s) * t;
+      }
+    }
+    return anchors[anchors.length - 1].s;
+  };
+
+  // ---------------------------------------------------------------------------
+  // smooth scrolling
+  const lenis = reduced ? null : new Lenis({ lerp: 0.085, wheelMultiplier: 0.85, touchMultiplier: 1.3, autoRaf: true });
+
+  const scrollToEl = (el: Element | null) => {
+    if (!el) return;
+    const target = el as HTMLElement;
+    const y = target.id === "top" ? 0 : clamp(sectionCenter(target), 0, maxScroll);
+    if (lenis) {
+      const dist = Math.abs(y - window.scrollY);
+      lenis.scrollTo(y, { duration: clamp(dist / 2600, 1.1, 4.5) });
+    } else {
+      window.scrollTo({ top: y, behavior: "auto" });
+    }
+  };
+  document.querySelectorAll<HTMLAnchorElement>("a[data-nav], a.skip").forEach((a) => {
+    a.addEventListener("click", (e) => {
+      const href = a.getAttribute("href");
+      if (!href?.startsWith("#")) return;
+      e.preventDefault();
+      scrollToEl(document.querySelector(href));
+      history.replaceState(null, "", href === "#top" ? location.pathname : href);
+    });
+  });
+
+  // ---------------------------------------------------------------------------
+  // progress rail and active section
+  const fill = document.getElementById("rail-fill");
+  const marks = Array.from(document.querySelectorAll<HTMLLIElement>(".rail__marks li"));
+  const navLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>(".nav a"));
+  function layoutRail() {
+    for (const m of marks) {
+      const el = document.querySelector<HTMLElement>(m.dataset.target!);
+      if (!el) continue;
+      const y = clamp(sectionCenter(el), 0, maxScroll);
+      m.style.top = `${(y / maxScroll) * 100}%`;
+      m.dataset.y = String(y);
+      m.onclick = () => scrollToEl(el);
+    }
+  }
+  const onScroll = () => {
+    const y = window.scrollY;
+    if (fill) fill.style.transform = `scaleY(${clamp(y / maxScroll, 0, 1)})`;
+    let active = -1;
+    marks.forEach((m, i) => {
+      if (y + window.innerHeight * 0.3 >= Number(m.dataset.y ?? Infinity)) active = i;
+    });
+    marks.forEach((m, i) => m.classList.toggle("is-active", i === active));
+    navLinks.forEach((a, i) => a.classList.toggle("is-active", i === active));
+    root.classList.toggle("scrolled", y > 40);
+  };
+  window.addEventListener("scroll", onScroll, { passive: true });
+
+  // ---------------------------------------------------------------------------
+  // cards fade in as they arrive
+  if (!reduced && "IntersectionObserver" in window) {
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const e of entries) e.target.classList.toggle("is-visible", e.isIntersecting);
+      },
+      { rootMargin: "-8% 0px -8% 0px", threshold: 0.08 },
+    );
+    document.querySelectorAll(".reveal").forEach((el) => io.observe(el));
+  } else {
+    document.querySelectorAll(".reveal").forEach((el) => el.classList.add("is-visible"));
+  }
+
+  // ---------------------------------------------------------------------------
+  // pitch player
+  const pitchData = JSON.parse(document.getElementById("pitch-data")!.textContent || "{}") as Record<
+    string,
+    { title: string; src: string; poster: string; aspect: number }
+  >;
+  const dialog = document.getElementById("player") as HTMLDialogElement;
+  const video = document.getElementById("player-video") as HTMLVideoElement;
+  const openPitch = (id: string) => {
+    const p = pitchData[id];
+    if (!p) return;
+    dialog.classList.toggle("player--tall", p.aspect < 1);
+    dialog.setAttribute("aria-label", p.title);
+    video.poster = p.poster;
+    video.src = p.src;
+    dialog.showModal();
+    lenis?.stop();
+    video.play().catch(() => {});
+  };
+  const closePitch = () => {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    if (dialog.open) dialog.close();
+    lenis?.start();
+  };
+  // project galleries: thumbnails swap the main image
+  document.querySelectorAll<HTMLElement>(".project__thumbs").forEach((strip) => {
+    const main = strip.parentElement!.querySelector<HTMLImageElement>(".project__img")!;
+    strip.querySelectorAll<HTMLButtonElement>("button[data-src]").forEach((b) =>
+      b.addEventListener("click", () => {
+        main.src = b.dataset.src!;
+        strip.querySelectorAll("button").forEach((o) => {
+          o.classList.toggle("is-active", o === b);
+          o.setAttribute("aria-pressed", String(o === b));
+        });
+      }),
+    );
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-pitch]").forEach((b) => b.addEventListener("click", () => openPitch(b.dataset.pitch!)));
+  document.getElementById("player-close")!.addEventListener("click", closePitch);
+  dialog.addEventListener("click", (e) => {
+    if (e.target === dialog) closePitch();
+  });
+  dialog.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    closePitch();
+  });
+
+  // ---------------------------------------------------------------------------
+  // copy email
+  const copy = document.getElementById("copy-email") as HTMLButtonElement | null;
+  copy?.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(copy.dataset.email!);
+      const label = copy.textContent;
+      copy.textContent = copy.dataset.copied!;
+      setTimeout(() => (copy.textContent = label), 1800);
+    } catch {
+      location.href = `mailto:${copy.dataset.email}`;
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // layout changes (fonts, images, resize) move the anchors
+  buildAnchors();
+  onScroll();
+  new ResizeObserver(() => {
+    buildAnchors();
+    onScroll();
+  }).observe(story);
+  document.fonts?.ready.then(buildAnchors);
+  window.addEventListener("load", buildAnchors);
+
+  // ---------------------------------------------------------------------------
+  // the 3D river
+  const loader = document.getElementById("loader")!;
+  const bar = document.getElementById("loader-bar");
+  const hideLoader = () => {
+    loader.classList.add("is-done");
+    setTimeout(() => loader.remove(), 900);
+  };
+  const canvas = document.getElementById("scene") as HTMLCanvasElement;
+  if (!webglAvailable()) {
+    root.classList.add("no-webgl");
+    hideLoader();
+    return;
+  }
+  const data = JSON.parse(document.getElementById("scene-data")!.textContent || "{}") as SceneData;
+  const failsafe = setTimeout(hideLoader, 12000);
+
+  const onPick = (type: PickType, id: string) => {
+    if (type === "pitch") return openPitch(id);
+    const target =
+      type === "company" ? `#job-${id}` : type === "project" ? `#project-${id}` : "#contacto";
+    scrollToEl(document.querySelector(target));
+  };
+
+  import("../scene/main")
+    .then(({ startScene }) =>
+      startScene({
+        canvas,
+        data,
+        getTargetS: () => sAt(window.scrollY),
+        onPick,
+        onProgress: (p) => {
+          if (bar) bar.style.transform = `scaleX(${p})`;
+        },
+      }),
+    )
+    .then(() => {
+      clearTimeout(failsafe);
+      root.classList.add("scene-ready");
+      requestAnimationFrame(hideLoader);
+    })
+    .catch((err) => {
+      console.error("[river] scene failed", err);
+      clearTimeout(failsafe);
+      root.classList.add("no-webgl");
+      hideLoader();
+    });
+}

@@ -1,0 +1,64 @@
+# tomascourt.com
+
+Tomás Court's portfolio: a scroll-driven trip down a river in 3D. The river starts at a spring in the Andes and ends at a lighthouse on the Pacific. Each stretch of the river is a chapter:
+
+| Stretch | Chapter |
+|---|---|
+| The spring | Who I am |
+| The ravines and waterfalls | Who I've been (milestones) |
+| The docks and villages | Experience |
+| The current | How I work |
+| Lanterns on the water | Projects |
+| Open-air cinema screens | Early pitches |
+| Out to sea | Away from the code |
+| The mouth and lighthouse | Contact |
+
+## Stack and commands
+
+- Astro 7 (static), vanilla Three.js r187 in TypeScript, Lenis for smooth scroll.
+- Fonts: Fraunces and Geist, via @fontsource. No CSS framework.
+- `npm run dev`, `npm run build` (outputs to `dist/`), `npx tsc --noEmit -p .`.
+- The build warns about a chunk over 500 kB. That chunk is three.js, loaded with a dynamic import, so the warning is expected.
+
+## Where things live
+
+- `src/content/site.ts` holds all the copy, in Spanish and English (`{ es, en }`), plus experience, projects and pitches. Edit content here, not in the markup.
+- `src/components/Portfolio.astro` is the whole page. It is shared by `src/pages/index.astro` (es) and `src/pages/en/index.astro` (en).
+- `src/scripts/app.ts` handles scroll, nav, the pitch player and project galleries, and lazy-loads the scene.
+- `src/scene/` contains the 3D scene:
+  - `river.ts`: the river path and `heightAt(s, v)`, the single source of truth for the ground.
+  - `atmosphere.ts`: time of day keyed by place on the river.
+  - `landmarks.ts`: villages, lanterns, screens and the lighthouse.
+  - `camera.ts`: the boat camera.
+  - `main.ts`: bootstrap, render loop and picking.
+- `docs/content-sources.md` records where every piece of content came from and the decisions made about it. Update it when Tomás sends new material.
+
+## The river coordinate system
+
+- `s` is metres downstream from the spring.
+- `v` is metres across; positive is the right bank looking downstream.
+- -Z is west (the Pacific) and +Z is east (the Andes).
+- `src/scene/layout.ts` holds the `S` positions. They place both the 3D objects and the HTML sections: each section carries `data-s`, and scrolling a section to the middle of the screen brings the boat to that point.
+- To add a section, give it a `data-s` between its neighbours. The scroll mapping picks it up on its own.
+- The terrain mesh spans ±180 m. Upstream of the first bend (s < 135), where the river is straight, it widens to frame the mountains. Keep river arcs wider than the half-span, or the mesh folds.
+
+## Media
+
+- Originals stay out of the repo, in `media-src/` (gitignored).
+- Encode with ffmpeg: H.264 720p for videos, short muted loops for the cinema screens, and JPEG at most 1600 px wide for images.
+- Strip metadata (`-map_metadata -1`), especially from phone photos.
+
+## Content rules from Tomás
+
+- Do not publish his phone number anywhere on the site. The CV PDF in `public/cv/` includes it, and he has been told.
+- Do not publish the scanned degree certificates from the old `personal-web` repo.
+- Un Pituto: do not compare it with other products, and do not mention his coworkers' projects.
+- The Right Life: reveal little. Its images are AI-generated concept art and must stay labelled as concept art.
+- Lontra: no link while it is in private beta. Do not name the AI provider, prices or user numbers, do not say it reads email, and do not say it applies "on its own".
+
+## Deploy
+
+- Vercel, in Tomás's personal Hobby account, team scope `didactate`, the same one as the Lontra project. Never create another Vercel account or team.
+- Domains: `tomascourt.com` (apex) and `www.tomascourt.com`. DNS is on Cloudflare: @ and www are DNS-only (grey cloud).
+- Never touch the `lontra`, `mailer` or `_dmarc` records, or the mailer MX/TXT records.
+- Lontra lives at `lontra.tomascourt.com` in its own repo (`TomasCourt/new-job-project`).
