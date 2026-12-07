@@ -153,13 +153,21 @@ export const chapters = {
 };
 
 /** The ravines: one waterfall-side marker each, oldest first. */
-export const milestones: { year: string; title: T; body: T }[] = [
+export const milestones: { year: string | T; title: T; body: T }[] = [
   {
     year: "2008",
     title: { es: "Pintor de primero básico", en: "First-grade painter" },
     body: {
       es: "En primero básico quería ser pintor. Hacía dibujos y se los vendía a quien quisiera comprarlos.",
       en: "In first grade I wanted to be a painter. I made drawings and sold them to anyone who wanted one.",
+    },
+  },
+  {
+    year: { es: "Básica", en: "Grade school" },
+    title: { es: "Dos veces mejor compañero", en: "Best classmate, twice" },
+    body: {
+      es: "En básica salí mejor compañero dos veces. Fue un honor poder representar eso para mis compañeros.",
+      en: "In grade school I was named best classmate twice. It was an honour to stand for that among my classmates.",
     },
   },
   {
@@ -171,11 +179,11 @@ export const milestones: { year: string; title: T; body: T }[] = [
     },
   },
   {
-    year: "2017",
-    title: { es: "Taller de Razonamiento Matemático, UC", en: "Mathematical Reasoning Workshop, UC" },
+    year: "2017–2019",
+    title: { es: "Aprender más allá de la sala", en: "Learning beyond the classroom" },
     body: {
-      es: "En primero y segundo medio quedé en un taller de la Pontificia Universidad Católica para escolares destacados en matemáticas. Viajaba al campus siendo escolar, y me quedé el segundo año por el desafío y por la gente.",
-      en: "In my first two years of high school I joined a Pontificia Universidad Católica workshop for students with a gift for math. I travelled to campus while still at school, and stayed a second year for the challenge and the people.",
+      es: "En primero y segundo medio estuve en el Taller de Razonamiento Matemático de la UC, para escolares destacados en matemáticas, y me quedé el segundo año por el desafío y la gente. Después vinieron eventos como el Maker Camp de la UDD, siempre buscando tecnologías nuevas: Arduino, software e impresión 3D.",
+      en: "In my first two years of high school I was in UC's Mathematical Reasoning Workshop for students gifted in maths, and stayed a second year for the challenge and the people. Then came events like UDD's Maker Camp, always chasing new technology: Arduino, software and 3D printing.",
     },
   },
   {

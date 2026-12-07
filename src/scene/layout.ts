@@ -2,6 +2,8 @@
 // Shared by the 3D scene and the HTML: every text card carries a data-s, and the camera
 // reaches that point of the river when the card reaches the middle of the screen.
 
+import { WATERFALLS } from "./river";
+
 export const S = {
   hero: 0,
   origin: 110,
@@ -34,7 +36,12 @@ function spread(index: number, count: number, from: number, to: number) {
   return from + ((to - from) * index) / (count - 1);
 }
 
-export const milestoneS = (index: number, count: number) => spread(index, count, S.milestonesFrom, S.milestonesTo);
+/** Evenly spread through the ravines, but never right at a waterfall's edge. */
+export const milestoneS = (index: number, count: number) => {
+  const s = spread(index, count, S.milestonesFrom, S.milestonesTo);
+  for (const wf of WATERFALLS) if (Math.abs(s - wf) < 15) return wf + 15;
+  return s;
+};
 export const lanternS = (index: number, count: number) => spread(index, count, S.lanternsFrom, S.lanternsTo);
 export const screenS = (index: number) => S.screensFrom + S.screenStep * index;
 export const dockS = (index: number) => S.docks[index] ?? S.docks[S.docks.length - 1] + 250 * (index - S.docks.length + 1);

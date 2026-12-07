@@ -23,7 +23,7 @@ const t = (x: T) => x[lang];
 const nameOf = (x: string | T) => (typeof x === "string" ? x : t(x));
 
 const sceneData: SceneData = {
-  milestones: milestones.map((m) => ({ year: m.year, title: t(m.title) })),
+  milestones: milestones.map((m) => ({ year: nameOf(m.year), title: t(m.title) })),
   companies: experience.map((e) => ({ id: e.id, name: nameOf(e.company), sign: t(e.sign), accent: e.accent, kind: e.kind ?? "village" })),
   projects: visibleProjects.map((p) => ({ id: p.id, name: p.name, year: p.year })),
   pitches: pitches.map((p) => ({
@@ -121,7 +121,7 @@ const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title,
     milestones.map((m, i) => (
       <section class="beat beat--short" data-s={milestoneS(i, milestones.length)} data-side={awayFrom(i % 2 === 0 ? -1 : 1)}>
         <article class="card card--mini reveal">
-          <p class="year">{m.year}</p>
+          <p class="year">{nameOf(m.year)}</p>
           <h3>{t(m.title)}</h3>
           <p>{t(m.body)}</p>
         </article>
