@@ -69,6 +69,11 @@ Pidió usar las tres. Recortadas y sin metadatos EXIF en `public/media/me/`:
 
 Las dos últimas van en "Lo que me mueve fuera del código", junto a la mención de que hacía beats y videos.
 
+## Experiencias agregadas después (2026-12-07)
+
+- **CSIRO**: Research Assistant in Multispectral Remote Sensing Analysis, dic 2023 – feb 2024, remoto. Datos sacados de su LinkedIn (sección Experiencia). Análisis multiespectral de las cuencas de los ríos Fundación y Aracataca (Colombia) con Landsat y Sentinel. Índices NDVI, EVI, NDWI y NDSI en Python/Jupyter sobre el DataCube del Data Observatory. Informe para la institución colombiana que lo encargó. Tomás lo llama "paper privado". En el río aparece como una estación hidrométrica (cabaña, antena satelital, regla limnimétrica).
+- **Consultoría de software independiente**: unos dos meses de 2026, mientras cerraban Didáctate y hasta el día en que lo contrató YOM. Clientes: Sortea2 e INVES SpA. **Sin logos de los clientes**, por pedido de Tomás. El símbolo es un puente: el emblema dibujado de la tarjeta y una pasarela de madera que cruza el río.
+
 ## Pendiente de Tomás
 
 - Fotos de pitches y eventos (y en qué evento fue cada pitch).

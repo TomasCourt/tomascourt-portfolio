@@ -12,7 +12,7 @@ import { tagEn,
   type Lang,
   type T,
 } from "../content/site";
-import { DOCK_SIDES, dockS, lanternS, milestoneS, S, screenS } from "../scene/layout";
+import { dockS, dockSide, lanternS, milestoneS, S, screenS } from "../scene/layout";
 import type { SceneData } from "../scene/landmarks";
 
 interface Props {
@@ -20,10 +20,11 @@ interface Props {
 }
 const { lang } = Astro.props;
 const t = (x: T) => x[lang];
+const nameOf = (x: string | T) => (typeof x === "string" ? x : t(x));
 
 const sceneData: SceneData = {
   milestones: milestones.map((m) => ({ year: m.year, title: t(m.title) })),
-  companies: experience.map((e) => ({ id: e.id, name: e.company, sign: t(e.sign), accent: e.accent })),
+  companies: experience.map((e) => ({ id: e.id, name: nameOf(e.company), sign: t(e.sign), accent: e.accent, kind: e.kind ?? "village" })),
   projects: visibleProjects.map((p) => ({ id: p.id, name: p.name, year: p.year })),
   pitches: pitches.map((p) => ({
     id: p.id,
@@ -138,14 +139,23 @@ const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title,
 
   {
     experience.map((job, i) => (
-      <section class="beat" id={`job-${job.id}`} data-s={dockS(i)} data-side={awayFrom(DOCK_SIDES[i % 4])}>
+      <section class="beat" id={`job-${job.id}`} data-s={dockS(i)} data-side={awayFrom(dockSide(i))}>
         <article class="card card--job reveal" style={`--job-accent:${job.accent}`}>
           <header class="job__head">
+            {job.kind === "bridge" && (
+              <svg class="job__emblem" viewBox="0 0 48 48" aria-hidden="true">
+                <circle cx="24" cy="24" r="22.5" fill="none" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.4" />
+                <path d="M8 27 Q24 13 40 27" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" />
+                <path d="M6.5 27 H41.5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+                <path d="M14 27 V22.7 M19 27 V20.7 M24 27 V20 M29 27 V20.7 M34 27 V22.7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                <path d="M10 34.5c2.8-1.9 4.7-1.9 7 0s4.7 1.9 7 0 4.7-1.9 7 0 4.7 1.9 7 0" fill="none" stroke="currentColor" stroke-opacity="0.75" stroke-width="1.9" stroke-linecap="round" />
+              </svg>
+            )}
             <p class="job__period">
               {job.current && <span class="now">{t(ui.now)}</span>}
               {t(job.period)}
             </p>
-            <h3 class="job__company">{job.company}</h3>
+            <h3 class="job__company">{nameOf(job.company)}</h3>
             <p class="job__role">{t(job.role)}</p>
           </header>
           <p class="job__summary">{t(job.summary)}</p>

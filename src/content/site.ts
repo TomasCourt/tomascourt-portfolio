@@ -93,8 +93,8 @@ export const chapters = {
     title: { es: "Dónde he trabajado", en: "Where I've worked" },
     body: [
       {
-        es: "Cada pueblo a la orilla es un lugar donde trabajé. Algunos fueron paradas cortas; en otros me quedé a construir.",
-        en: "Each village on the bank is a place I've worked. Some were short stops; at others I stayed to build.",
+        es: "Cada parada en la orilla es un lugar donde trabajé. Algunas fueron cortas; en otras me quedé a construir.",
+        en: "Each stop along the bank is a place I've worked. Some were short; at others I stayed to build.",
       },
     ],
   },
@@ -206,7 +206,10 @@ export const milestones: { year: string; title: T; body: T }[] = [
 
 export interface Job {
   id: string;
-  company: string;
+  /** a plain string when the name is the same in both languages */
+  company: string | T;
+  /** how the stop looks on the river: a village with a dock (default), a footbridge or a river station */
+  kind?: "village" | "bridge" | "station";
   role: T;
   period: T;
   /** second line painted on the village sign */
@@ -269,6 +272,33 @@ export const experience: Job[] = [
     ],
   },
   {
+    id: "csiro",
+    company: "CSIRO",
+    kind: "station",
+    role: { es: "Asistente de investigación en teledetección multiespectral", en: "Research Assistant, Multispectral Remote Sensing" },
+    period: { es: "Dic 2023 – Feb 2024", en: "Dec 2023 – Feb 2024" },
+    sign: { es: "Investigación · 2023", en: "Research · 2023" },
+    accent: "#4f9d5d",
+    summary: {
+      es: "Un estudio privado sobre el agua de dos cuencas de Colombia, mirado desde el espacio con imágenes satelitales Landsat y Sentinel.",
+      en: "A private study of the water in two Colombian river basins, seen from space through Landsat and Sentinel satellite imagery.",
+    },
+    bullets: [
+      {
+        es: "Analicé series históricas de bandas espectrales (visible, NIR, SWIR y térmica, de 10 a 100 m de resolución) de las cuencas de los ríos Fundación y Aracataca.",
+        en: "Analysed historical series of spectral bands (visible, NIR, SWIR and thermal, at 10 to 100 m resolution) for the Fundación and Aracataca river basins.",
+      },
+      {
+        es: "Calculé índices como NDVI, EVI, NDWI y NDSI en Python y Jupyter, sobre la infraestructura DataCube del Data Observatory, para seguir cómo cambiaban en el tiempo.",
+        en: "Computed indices such as NDVI, EVI, NDWI and NDSI in Python and Jupyter, on the Data Observatory's DataCube infrastructure, to track how they changed over time.",
+      },
+      {
+        es: "Ayudé a interpretar tendencias y a validar la metodología. El informe de investigación se entregó a la institución colombiana que encargó el estudio.",
+        en: "Helped interpret trends and validate the methodology. The research report went to the Colombian institution that commissioned the study.",
+      },
+    ],
+  },
+  {
     id: "didactate",
     company: "Didáctate",
     role: { es: "CTO y fundador", en: "CTO & Founder" },
@@ -295,6 +325,29 @@ export const experience: Job[] = [
       {
         es: "Tomé las decisiones técnicas clave equilibrando velocidad, escalabilidad y deuda técnica.",
         en: "Made the key technical calls, balancing speed, scalability and technical debt.",
+      },
+    ],
+  },
+  {
+    id: "consultoria",
+    company: { es: "Consultoría de software", en: "Software consulting" },
+    kind: "bridge",
+    role: { es: "Consultor independiente", en: "Independent consultant" },
+    period: { es: "2026 · dos meses", en: "2026 · two months" },
+    sign: { es: "Consultor independiente · 2026", en: "Independent consultant · 2026" },
+    accent: "#2f9e8f",
+    summary: {
+      es: "Didáctate no levantó y me tocó adaptarme. Mientras cerrábamos la startup, trabajé como consultor de software independiente.",
+      en: "Didáctate didn't take off, and I had to adapt. While we wound the startup down, I worked as an independent software consultant.",
+    },
+    bullets: [
+      {
+        es: "Ayudé a dos empresas con su software: Sortea2 e INVES SpA.",
+        en: "Helped two companies with their software: Sortea2 and INVES SpA.",
+      },
+      {
+        es: "Fue un puente corto: duró hasta el día en que me contrataron en YOM. Tenía hambre de estar en una empresa tecnológica.",
+        en: "A short bridge: it lasted until the day YOM hired me. I was hungry to be at a tech company.",
       },
     ],
   },

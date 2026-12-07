@@ -10,8 +10,8 @@ export const S = {
   milestonesTo: 545,
   docksIntro: 615,
   /** One village per company, oldest upstream, most recent downstream. */
-  docks: [710, 960, 1210, 1460],
-  howIWork: 1690,
+  docks: [705, 880, 1055, 1235, 1400, 1565],
+  howIWork: 1700,
   lanternsIntro: 1860,
   lanternsFrom: 1940,
   lanternsTo: 2330,
@@ -25,7 +25,9 @@ export const S = {
 } as const;
 
 /** River banks: +1 is the right bank looking downstream, -1 the left one. */
-export const DOCK_SIDES = [1, -1, 1, -1] as const;
+export const DOCK_SIDES = [1, -1, 1, -1, 1, -1] as const;
+/** Bank of the i-th stop on the river: +1 right, -1 left. */
+export const dockSide = (index: number) => DOCK_SIDES[index % DOCK_SIDES.length];
 
 function spread(index: number, count: number, from: number, to: number) {
   if (count <= 1) return (from + to) / 2;

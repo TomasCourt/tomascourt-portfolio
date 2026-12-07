@@ -373,7 +373,8 @@ button {
 
 .beat[data-side="right"] {
   justify-content: flex-end;
-  padding-right: calc(var(--gutter) + 40px);
+  /* clear the progress rail and its active label */
+  padding-right: calc(var(--gutter) + 150px);
 }
 
 .beat--short {
@@ -636,7 +637,19 @@ button {
 }
 
 .job__head {
+  position: relative;
   margin-bottom: 12px;
+}
+
+/* a drawn symbol for stops that aren't a company with its own logo */
+.job__emblem {
+  position: absolute;
+  top: -4px;
+  right: -6px;
+  width: 54px;
+  height: 54px;
+  color: var(--job-accent, var(--accent));
+  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--job-accent, var(--accent)) 35%, transparent));
 }
 
 .job__period {

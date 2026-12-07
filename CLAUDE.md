@@ -6,7 +6,7 @@ Tomás Court's portfolio: a scroll-driven trip down a river in 3D. The river sta
 |---|---|
 | The spring | Who I am |
 | The ravines and waterfalls | Who I've been (milestones) |
-| The docks and villages | Experience |
+| The docks: villages, a river station (CSIRO) and a footbridge (consulting) | Experience |
 | The current | How I work |
 | Lanterns on the water | Projects |
 | Open-air cinema screens | Early pitches |

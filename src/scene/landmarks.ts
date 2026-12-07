@@ -22,6 +22,7 @@ import {
   ShaderMaterial,
   Sprite,
   SpriteMaterial,
+  SphereGeometry,
   SRGBColorSpace,
   Texture,
   TextureLoader,
@@ -31,7 +32,7 @@ import {
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Atmosphere } from "./atmosphere";
 import { GlowField } from "./glow";
-import { DOCK_SIDES, dockS, lanternS, milestoneS, S, screenS } from "./layout";
+import { dockS, dockSide, lanternS, milestoneS, S, screenS } from "./layout";
 import { rng, smoothstep } from "./math";
 import { addZone, frameAt, halfWidth, heightAt, riverDepth, waterLevel } from "./river";
 import { labelTexture, signTexture } from "./textures";
@@ -40,7 +41,7 @@ import { WaterLights } from "./water";
 
 export interface SceneData {
   milestones: { year: string; title: string }[];
-  companies: { id: string; name: string; sign: string; accent: string }[];
+  companies: { id: string; name: string; sign: string; accent: string; kind: "village" | "bridge" | "station" }[];
   projects: { id: string; name: string; year: string }[];
   pitches: { id: string; title: string; year: string; poster: string; loop: string; aspect: number }[];
 }
@@ -77,9 +78,10 @@ export function lighthouseV() {
 
 /** Ground edits must exist before the terrain is generated. */
 export function registerZones(data: SceneData) {
-  data.companies.forEach((_, i) => {
+  data.companies.forEach((c, i) => {
+    if (c.kind === "bridge") return; // a footbridge needs no plot
     const s = dockS(i);
-    addZone({ s, v: villageCenterV(s, DOCK_SIDES[i % 4]), r: 36, lift: 1.4 });
+    addZone({ s, v: villageCenterV(s, dockSide(i)), r: 36, lift: 1.4 });
   });
   data.pitches.forEach((_, i) => {
     const s = screenS(i);
@@ -160,7 +162,11 @@ export class Landmarks {
     this.windowMat.toneMapped = false;
     this.glassMat.toneMapped = false;
     data.milestones.forEach((m, i) => this.milestone(i, data.milestones.length, m));
-    data.companies.forEach((c, i) => this.village(i, c));
+    data.companies.forEach((c, i) => {
+      if (c.kind === "bridge") this.bridge(i, c);
+      else if (c.kind === "station") this.station(i, c);
+      else this.village(i, c);
+    });
     data.projects.forEach((p, i) => this.lantern(i, data.projects.length, p));
     this.drifting();
     data.pitches.forEach((p, i) => this.screen(i, p));
@@ -206,7 +212,7 @@ export class Landmarks {
 
   private village(i: number, c: SceneData["companies"][number]) {
     const s = dockS(i);
-    const side = DOCK_SIDES[i % 4];
+    const side = dockSide(i);
     const W = waterLevel(s);
     const R = halfWidth(s);
     const ground = W + 1.4;
@@ -264,31 +270,7 @@ export class Landmarks {
       }
     }
 
-    // painted sign facing boats coming downstream
-    const signS = s - 10;
-    const signV = side * (R + 4.2);
-    const signBase = waterLevel(signS) + 1.4;
-    const signPos = worldPoint(signS, signV, signBase + 3.2);
-    const f = frameAt(signS);
-    const face = new Vector3(-f.tx * 0.85 - side * f.rx * 0.55, 0, -f.tz * 0.85 - side * f.rz * 0.55).normalize();
-    const yaw = Math.atan2(face.x, face.z);
-    const signM = new Matrix4().makeRotationY(yaw).setPosition(signPos);
-    const bw = 8.2;
-    const bhgt = 2.9;
-    solid.push(paint(new BoxGeometry(bw + 0.4, bhgt + 0.4, 0.25), "#4a3626").applyMatrix4(signM));
-    for (const px of [-bw * 0.36, bw * 0.36]) {
-      L.makeTranslation(px, -2.2, -0.05);
-      solid.push(paint(new CylinderGeometry(0.16, 0.18, 4.6, 6), "#4a3626").applyMatrix4(L.premultiply(signM)));
-    }
-    const tex = signTexture(c.name, c.sign, c.accent);
-    const board = new Mesh(
-      new PlaneGeometry(bw, bhgt),
-      new MeshStandardMaterial({ map: tex, emissive: "#ffffff", emissiveMap: tex, emissiveIntensity: 0.35, roughness: 0.85 }),
-    );
-    board.position.copy(signPos).addScaledVector(face, 0.14);
-    board.rotation.y = yaw;
-    this.group.add(board);
-    this.pickables.push({ object: board, type: "company", id: c.id });
+    const signPos = this.sign(s - 10, side, c, solid);
     this.pois.push({ s, pos: signPos.clone().add(new Vector3(0, -0.8, 0)), side, range: 135, strength: 0.55 });
 
     // lamp post by the dock
@@ -305,6 +287,194 @@ export class Landmarks {
     mesh.name = `village-${c.id}`;
     this.group.add(mesh);
     if (windows.length) this.group.add(new Mesh(mergeGeometries(windows)!, this.windowMat));
+  }
+
+  /** Painted board on two posts at the river's edge, turned towards boats coming downstream. */
+  private sign(signS: number, side: number, c: SceneData["companies"][number], solid: BufferGeometry[]) {
+    const R = halfWidth(signS);
+    const signV = side * (R + 4.2);
+    const signBase = waterLevel(signS) + 1.4;
+    const signPos = worldPoint(signS, signV, signBase + 3.2);
+    const f = frameAt(signS);
+    const face = new Vector3(-f.tx * 0.85 - side * f.rx * 0.55, 0, -f.tz * 0.85 - side * f.rz * 0.55).normalize();
+    const yaw = Math.atan2(face.x, face.z);
+    const signM = new Matrix4().makeRotationY(yaw).setPosition(signPos);
+    const L = new Matrix4();
+    const bw = 8.2;
+    const bhgt = 2.9;
+    solid.push(paint(new BoxGeometry(bw + 0.4, bhgt + 0.4, 0.25), "#4a3626").applyMatrix4(signM));
+    for (const px of [-bw * 0.36, bw * 0.36]) {
+      L.makeTranslation(px, -2.2, -0.05);
+      solid.push(paint(new CylinderGeometry(0.16, 0.18, 4.6, 6), "#4a3626").applyMatrix4(L.premultiply(signM)));
+    }
+    const tex = signTexture(c.name, c.sign, c.accent);
+    const board = new Mesh(
+      new PlaneGeometry(bw, bhgt),
+      new MeshStandardMaterial({ map: tex, emissive: "#ffffff", emissiveMap: tex, emissiveIntensity: 0.35, roughness: 0.85 }),
+    );
+    board.position.copy(signPos).addScaledVector(face, 0.14);
+    board.rotation.y = yaw;
+    this.group.add(board);
+    this.pickables.push({ object: board, type: "company", id: c.id });
+    return signPos;
+  }
+
+  /**
+   * A short stage between two places: an arched wooden footbridge across the river, with a lamp at
+   * each end, a string of small lights along the upstream rail and a sign on the bank.
+   */
+  private bridge(i: number, c: SceneData["companies"][number]) {
+    const s = dockS(i);
+    const side = dockSide(i);
+    const W = waterLevel(s);
+    const R = halfWidth(s);
+    const half = R + 6; // the deck lands on both banks
+    const base = W + 2.1;
+    const rise = 3.0;
+    const deckW = 2.8;
+    const yAt = (v: number) => base + rise * (1 - (v / half) ** 2);
+    const solid: BufferGeometry[] = [];
+    const M = riverMatrix(s, 0, 0); // local X downstream, Z across (= v), Y = world height
+    const L = new Matrix4();
+    const at = (g: BufferGeometry, hex: string, m: Matrix4) => solid.push(paint(g, hex).applyMatrix4(m.clone().premultiply(M)));
+    const wood = ["#8a6a4a", "#94724f"];
+    const N = 18;
+    for (let k = 0; k < N; k++) {
+      const v0 = -half + (2 * half * k) / N;
+      const v1 = -half + (2 * half * (k + 1)) / N;
+      const y0 = yAt(v0);
+      const y1 = yAt(v1);
+      const len = Math.hypot(v1 - v0, y1 - y0);
+      const tilt = -Math.atan2(y1 - y0, v1 - v0);
+      const ym = (y0 + y1) / 2;
+      const vm = (v0 + v1) / 2;
+      at(new BoxGeometry(deckW, 0.24, len * 1.03), wood[k % 2], L.makeRotationX(tilt).setPosition(0, ym, vm));
+      for (const x of [-deckW / 2 + 0.08, deckW / 2 - 0.08]) {
+        at(new BoxGeometry(0.12, 0.12, len * 1.03), "#5b4330", L.makeRotationX(tilt).setPosition(x, ym + 1.05, vm));
+        at(new BoxGeometry(0.14, 1.1, 0.14), "#5b4330", L.makeTranslation(x, y0 + 0.55, v0));
+      }
+    }
+    for (const x of [-deckW / 2 + 0.08, deckW / 2 - 0.08]) at(new BoxGeometry(0.14, 1.1, 0.14), "#5b4330", L.makeTranslation(x, yAt(half) + 0.55, half));
+    // timber trestles in the water and stone abutments on the banks
+    const bed = W - riverDepth(s) - 0.5;
+    for (const sv of [-1, 1]) {
+      const v = sv * R * 0.42;
+      const top = yAt(v) - 0.12;
+      for (const x of [-deckW / 2 + 0.25, deckW / 2 - 0.25]) at(new CylinderGeometry(0.17, 0.2, top - bed, 6), "#5b4330", L.makeTranslation(x, (top + bed) / 2, v));
+      at(new BoxGeometry(deckW, 0.2, 0.2), "#5b4330", L.makeTranslation(0, W + 0.6, v));
+      const va = sv * (R + 1.2);
+      const ta = yAt(va) - 0.12;
+      at(new BoxGeometry(deckW + 1.0, ta - (W - 0.6), 2.8), "#9a9186", L.makeTranslation(0, (ta + W - 0.6) / 2, va));
+    }
+    // lamps at both ends
+    for (const sv of [-1, 1]) {
+      const v = sv * (half - 0.7);
+      const x = -deckW / 2 - 0.25;
+      const y = yAt(v);
+      at(new CylinderGeometry(0.08, 0.11, 3.0, 6), "#2c2a28", L.makeTranslation(x, y + 1.5, v));
+      const lamp = new Vector3(x, y + 3.15, v).applyMatrix4(M);
+      const head = new Mesh(new BoxGeometry(0.38, 0.44, 0.38), this.glassMat);
+      head.position.copy(lamp);
+      this.group.add(head);
+      this.glow.add(lamp, LAMP, 3.0, 1.2, -1);
+      this.lights.add(lamp, LAMP, 0.9);
+    }
+    // a string of small lights sagging between the rail posts, upstream side
+    for (let k = 0; k < N; k++) {
+      const v0 = -half + (2 * half * k) / N;
+      const v1 = -half + (2 * half * (k + 1)) / N;
+      for (const t of [0.33, 0.66]) {
+        const v = v0 + (v1 - v0) * t;
+        const sag = Math.sin(t * Math.PI) * 0.22;
+        const p = new Vector3(-deckW / 2 + 0.02, yAt(v) + 1.12 - sag, v).applyMatrix4(M);
+        this.glow.add(p, WARM, 0.75, 0.8, k * 0.37 + t);
+      }
+    }
+    const signPos = this.sign(s - 9, side, c, solid);
+    const mesh = new Mesh(mergeGeometries(solid)!, this.solid);
+    mesh.name = `bridge-${c.id}`;
+    this.group.add(mesh);
+    // the camera looks at the bridge's crown and drifts a little towards the sign's bank
+    const crown = new Vector3(0, yAt(0), 0).applyMatrix4(M);
+    this.pois.push({ s, pos: crown.lerp(signPos, 0.35), side, range: 135, strength: 0.55 });
+  }
+
+  /**
+   * A small river research station: a cabin with a satellite dish pointed at the sky, a striped
+   * staff gauge standing in the water and a short pier.
+   */
+  private station(i: number, c: SceneData["companies"][number]) {
+    const s = dockS(i);
+    const side = dockSide(i);
+    const W = waterLevel(s);
+    const R = halfWidth(s);
+    const ground = W + 1.4;
+    const solid: BufferGeometry[] = [];
+    const windows: BufferGeometry[] = [];
+    const M = new Matrix4();
+    const L = new Matrix4();
+    const bed = W - riverDepth(s) - 0.4;
+
+    // short pier
+    const deckLen = 6.5;
+    riverMatrix(s + 6, side * (R + 1.8 - deckLen / 2), W + 0.85, M);
+    solid.push(paint(new BoxGeometry(2.4, 0.26, deckLen), "#8a6a4a").applyMatrix4(M));
+    for (const z of [-deckLen / 2 + 0.4, deckLen / 2 - 0.4]) {
+      for (const x of [-1.05, 1.05]) {
+        const hgt = W + 1.3 - bed;
+        L.makeTranslation(x, bed + hgt / 2 - (W + 0.85), z);
+        solid.push(paint(new CylinderGeometry(0.14, 0.16, hgt, 6), "#5b4330").applyMatrix4(L.premultiply(M)));
+      }
+    }
+    // staff gauge in the water: red and white bands, one per half metre
+    riverMatrix(s - 2, side * (R - 1.6), 0, M);
+    const top = W + 2.6;
+    const band = 0.5;
+    for (let y = bed, k = 0; y < top; y += band, k++) {
+      L.makeTranslation(0, y + band / 2, 0);
+      solid.push(paint(new BoxGeometry(0.34, band, 0.1), k % 2 ? "#f0ebe1" : "#c4402f").applyMatrix4(L.premultiply(M)));
+    }
+    L.makeTranslation(0, (bed + top) / 2, -0.12);
+    solid.push(paint(new BoxGeometry(0.12, top - bed, 0.12), "#3a3633").applyMatrix4(L.premultiply(M)));
+
+    // cabin on the bank, facing the river
+    riverMatrix(s + 2, side * (R + 13), ground - 0.2, M);
+    L.makeRotationY(side > 0 ? 0 : Math.PI);
+    const cm = new Matrix4().multiplyMatrices(M, L);
+    const cw = 7;
+    const cd = 4.6;
+    const ch = 3.2;
+    solid.push(paint(new BoxGeometry(cw, ch, cd).translate(0, ch / 2, 0), "#e9e3d6").applyMatrix4(cm));
+    solid.push(paint(roofGeometry(cw, cd).translate(0, ch, 0), "#3f5f6e").applyMatrix4(cm));
+    solid.push(paint(new BoxGeometry(0.95, 1.8, 0.08).translate(-cw * 0.28, 0.9, -cd / 2 - 0.03), "#4f3a2a").applyMatrix4(cm));
+    for (const wx of [cw * 0.08, cw * 0.32]) windows.push(new PlaneGeometry(1.1, 0.8).rotateY(Math.PI).translate(wx, ch * 0.6, -cd / 2 - 0.04).applyMatrix4(cm));
+    // satellite dish on a mast beside the cabin, tilted up towards the sky
+    riverMatrix(s - 4, side * (R + 9.5), ground - 0.2, M);
+    solid.push(paint(new CylinderGeometry(0.12, 0.16, 4.2, 6).translate(0, 2.1, 0), "#6d6a66").applyMatrix4(M));
+    const dish = new SphereGeometry(1.6, 14, 6, 0, Math.PI * 2, 0, Math.PI * 0.3);
+    dish.scale(1, 0.7, 1).rotateX(Math.PI); // a shallow bowl, open side up
+    const feed = new CylinderGeometry(0.05, 0.05, 1.3, 5).translate(0, 0.65, 0);
+    const tilt = new Matrix4().makeRotationX(side > 0 ? -0.75 : 0.75).premultiply(new Matrix4().makeRotationY(0.6)).setPosition(0, 4.5, 0);
+    solid.push(paint(dish, "#f2f0ec").applyMatrix4(tilt.clone().premultiply(M)));
+    solid.push(paint(feed, "#6d6a66").applyMatrix4(tilt.clone().premultiply(M)));
+
+    const signPos = this.sign(s - 10, side, c, solid);
+    this.pois.push({ s, pos: signPos.clone().add(new Vector3(0, -0.8, 0)), side, range: 135, strength: 0.55 });
+
+    // lamp at the end of the pier
+    const lampPos = worldPoint(s + 6, side * (R - deckLen + 2.4), W + 3.4);
+    riverMatrix(s + 6, side * (R - deckLen + 2.4), W + 0.95, M);
+    solid.push(paint(new CylinderGeometry(0.08, 0.11, 2.4, 6).translate(0, 1.2, 0), "#2c2a28").applyMatrix4(M));
+    const head = new Mesh(new BoxGeometry(0.38, 0.44, 0.38), this.glassMat);
+    head.position.copy(lampPos);
+    this.group.add(head);
+    this.glow.add(lampPos, LAMP, 3.0, 1.2, -1);
+    this.lights.add(lampPos, LAMP, 0.9);
+
+    const mesh = new Mesh(mergeGeometries(solid)!, this.solid);
+    mesh.name = `station-${c.id}`;
+    this.group.add(mesh);
+    this.group.add(new Mesh(mergeGeometries(windows)!, this.windowMat));
   }
 
   // -------------------------------------------------------------------------
