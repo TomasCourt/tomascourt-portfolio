@@ -34,6 +34,8 @@ No publicar los títulos escaneados ni el teléfono.
 | 2017-2019 | Primero y segundo medio: Taller de Razonamiento Matemático de la Pontificia Universidad Católica (para escolares destacados en matemáticas). Viajaba al campus siendo escolar; se quedó el segundo año por el desafío y la gente. En 2018 o 2019 fue a eventos como el Maker Camp de la UDD (no recuerda los otros), siempre buscando tecnologías nuevas: Arduino, software, impresión 3D. Pidió ponerlo junto al taller (2026-12-07), así que es una sola tarjeta: "Aprender más allá de la sala". |
 | 2024 | Didáctate nace al salir de la universidad. |
 
+Las fechas cuadran así: primero básico en 2008, y 3° y 4° medio en un solo año (2x1, 2018), por eso entró a la UAI en 2019. Tomás no quiere mencionar el 2x1 y prefiere dejar las fechas como están (2026-12-07). Mejor compañero fue en 4° y 6° básico (2011 y 2013); la tarjeta sigue diciendo "Básica".
+
 ## CV actualizado
 
 `Desktop/Informatica/main_claude_code/Tomas-Court-CV.pdf` (diciembre 2026). Copia pública en `public/cv/tomas-court-cv.pdf`.
