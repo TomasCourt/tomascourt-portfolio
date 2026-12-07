@@ -158,7 +158,7 @@ export const chapters = {
 export const milestones: { year: string | T; title: T; body: T }[] = [
   {
     year: "2008",
-    title: { es: "Pintor de primero básico", en: "First-grade painter" },
+    title: { es: "Sueño con ser pintor", en: "Dreaming of being a painter" },
     body: {
       es: "En primero básico quería ser pintor. Hacía dibujos y se los vendía a quien quisiera comprarlos.",
       en: "In first grade I wanted to be a painter. I made drawings and sold them to anyone who wanted one.",
