@@ -1,13 +1,25 @@
 // A stereo stream generated only after a deliberate click. No audio downloads.
+// Shapes filter cutoff, waterfall rush and ocean wave swell across the river biomes.
 export function riverAudio(dialog: HTMLDialogElement, progress: () => number) {
   const button = document.querySelector<HTMLButtonElement>("#sound")!;
   if (!window.AudioContext) { button.hidden = true; return; }
   let context: AudioContext | undefined;
   let enabled = false;
   let filter: BiquadFilterNode;
+  let gain: GainNode;
+  let waves: OscillatorNode;
+  let depth: GainNode;
   const move = () => {
     if (!context || !enabled) return;
-    filter.frequency.setTargetAtTime(1800 - 1380 * progress(), context.currentTime, 0.45);
+    const p = Math.max(0, Math.min(1, progress()));
+    const falls = Math.exp(-Math.pow((p - 0.11) / 0.065, 2));
+    const sea = Math.max(0, Math.min(1, (p - 0.8) / 0.2));
+    const cutoff = 1850 - 1350 * p + falls * 950;
+    const baseGain = 0.085 + falls * 0.055 + sea * 0.02;
+    filter.frequency.setTargetAtTime(cutoff, context.currentTime, 0.4);
+    gain.gain.setTargetAtTime(baseGain, context.currentTime, 0.4);
+    waves.frequency.setTargetAtTime(0.148 - sea * 0.045, context.currentTime, 0.6);
+    depth.gain.setTargetAtTime(0.025 + sea * 0.032, context.currentTime, 0.5);
   };
   const sync = () => {
     if (!context) return;
@@ -31,12 +43,12 @@ export function riverAudio(dialog: HTMLDialogElement, progress: () => number) {
       stream.loop = true;
       filter = ctx.createBiquadFilter();
       filter.type = "lowpass";
-      const gain = ctx.createGain();
+      gain = ctx.createGain();
       gain.gain.value = 0.095;
-      const waves = ctx.createOscillator();
-      const depth = ctx.createGain();
+      waves = ctx.createOscillator();
+      depth = ctx.createGain();
       waves.frequency.value = 0.148;
-      depth.gain.value = 0.035;
+      depth.gain.value = 0.03;
       waves.connect(depth).connect(gain.gain);
       stream.connect(filter).connect(gain).connect(ctx.destination);
       waves.start();

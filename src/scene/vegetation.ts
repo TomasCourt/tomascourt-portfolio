@@ -13,6 +13,7 @@ import {
   MeshStandardMaterial,
   Object3D, MeshBasicMaterial, CircleGeometry,
 } from "three";
+import { decodeSpecimen } from "./meshPack";
 import { treePack, sprays } from "./treePack";
 import { fbm, rng, smoothstep } from "./math";
 import { halfWidth, HALF_SPAN, heightAt, inZone, S_MIN, toWorld, waterLevel } from "./river";
@@ -35,29 +36,8 @@ export function paint(geo: BufferGeometry, hex: string) {
 
 type Key = keyof typeof treePack | "shade";
 
-// Blender exports indexed, millimetre-quantized meshes. Keep the packed data
-// immutable so a river section can release its own GPU resources independently.
 function specimen(key: keyof typeof treePack, detailed = false) {
-  const encoded = treePack[key][detailed ? 1 : 0];
-  const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
-  const src = new DataView(bytes.buffer);
-  const count = src.getUint16(0,true);
-  const pos = new Float32Array(count*3), tint = new Float32Array(count*3);
-  const color = new Color();
-  let offset = 2;
-  for (let i=0;i<count;i++,offset+=9) {
-    for (let j=0;j<3;j++) pos[3*i+j] = src.getInt16(offset+2*j,true)*.001;
-    color.setRGB(bytes[offset+6]/255,bytes[offset+7]/255,bytes[offset+8]/255)
-      .convertSRGBToLinear().toArray(tint,i*3);
-  }
-  const indices = new Uint16Array((src.byteLength-offset)/2);
-  for (let i=0;i<indices.length;i++) indices[i] = src.getUint16(offset+2*i,true);
-  const geo = new BufferGeometry();
-  geo.setAttribute("position",new BufferAttribute(pos,3));
-  geo.setAttribute("color",new BufferAttribute(tint,3));
-  geo.setIndex(new BufferAttribute(indices,1));
-  geo.computeVertexNormals();
-  return geo;
+  return decodeSpecimen(treePack[key][detailed ? 1 : 0]);
 }
 
 export function rockGeometry() {
@@ -90,9 +70,10 @@ export function scatter(quality: Quality, sMin: number, sMax: number): Grove {
     return Math.sqrt(hx * hx + hz * hz) / 1.5;
   };
 
-  const place = (key: Key, s: number, v: number, h: number, size: number, tint: Color) => {
+  const place = (key: Key, s: number, v: number, h: number, size: number, tint: Color, slope = 0) => {
     const { x, z } = toWorld(s, v);
-    o.position.set(x, h - (key === "rocks" ? 0.44 : 0.65) * size, z);
+    const sink = key === "rocks" ? 0.46 + slope * 0.36 : 0.65 + slope * 0.48;
+    o.position.set(x, h - sink * size, z);
     if (key === "rocks") o.rotation.set(r() * 0.6, r() * Math.PI * 2, r() * 0.6);
     else o.rotation.set(0, r() * Math.PI * 2, 0);
     o.scale.set(size * (0.79 + 0.48 * r()), size * (0.8 + 0.54 * r()), size);
@@ -105,7 +86,7 @@ export function scatter(quality: Quality, sMin: number, sMax: number): Grove {
     if (key==="poplar") tint.multiplyScalar(.56);
     const weight = key === "rocks" ? .54 : key==="poplar" ? .52 : .27;
     b.cols.push(1+(tint.r-1)*weight, 1+(tint.g-1)*weight, 1+(tint.b-1)*weight);
-    if (key !== "grass" && key !== "rush" && key !== "log" && Math.abs(v) < 78 && h - waterLevel(s) < 6) {
+    if (key !== "grass" && key !== "rush" && key !== "log" && slope < 0.38 && Math.abs(v) < 78 && h - waterLevel(s) < 6) {
       const k = key === "rocks" || key === "shrub" ? 1.1 : 2.65;
       let shade = buckets.get("shade");
       if (!shade) buckets.set("shade", shade = {key:"shade",mats:[],cols:[]});
@@ -146,7 +127,7 @@ export function scatter(quality: Quality, sMin: number, sMax: number): Grove {
       const near = above < 6;
       const size = 0.5 + r() * (near ? 1.6 : 2.6) + andes * r() * 2;
       c.setHSL(0.07 + r() * 0.03, 0.08 + andes * 0.12, 0.42 + r() * 0.16);
-      place("rocks", s, v, h, size, c);
+      place("rocks", s, v, h, size, c, slope);
       continue;
     }
     if (snow > 0.5 || slope > 0.69) continue;
@@ -157,10 +138,10 @@ export function scatter(quality: Quality, sMin: number, sMax: number): Grove {
     const usePine = andes > 0.4 || above > 35 ? r() < 0.82 : r() < 0.35;
     if (usePine) {
       c.setHSL(0.3 + r() * 0.06, 0.35 + r() * 0.2, 0.45 + r() * 0.2).multiplyScalar(1.6);
-      place(andes > 0.62 && r() < 0.28 ? "araucaria" : "pines", s, v, h, 0.75 + r() * 0.75, c);
+      place(andes > 0.62 && r() < 0.28 ? "araucaria" : "pines", s, v, h, 0.75 + r() * 0.75, c, slope);
     } else {
       c.setHSL(0.18 + r() * 0.12, 0.45 + r() * 0.2, 0.42 + r() * 0.18).multiplyScalar(1.6);
-      place(above < 4 && s < 1650 ? "poplar" : r() < 0.5 ? "peumo" : "leafy", s, v, h, 0.7 + r() * 0.7, c);
+      place(above < 4 && s < 1650 ? "poplar" : r() < 0.5 ? "peumo" : "leafy", s, v, h, 0.7 + r() * 0.7, c, slope);
     }
   }
 
@@ -204,6 +185,7 @@ export function makeGrove(data: Grove, center: number) {
   const group = new Group();
   group.name = "vegetation";
   group.userData.s = center;
+  group.userData.grove = data;
   const solid = new MeshStandardMaterial({vertexColors:true, flatShading:true, roughness:0.95});
   const moving = solid.clone();
   moving.flatShading = false;

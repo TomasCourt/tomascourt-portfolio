@@ -134,7 +134,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
         ground.add(mesh);
         invalid = true;
       };
-      workerTimeout = window.setTimeout(stopWorker, 5000);
+      workerTimeout = window.setTimeout(stopWorker, 12000);
       worker.postMessage({ centers, groves, quality, zones: terrainZones() });
     } catch {
       stopWorker();
@@ -392,23 +392,49 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     if (ready && queue.length) prepare(rig.s);
     // Fog hides the boundaries of these coarse visibility bands.
     breeze.value = time;
-    for (const chunk of ground.children) {
+    for (let i = ground.children.length - 1; i >= 0; i--) {
+      const chunk = ground.children[i];
       const center = chunk.userData.s ?? chunk.children[0]?.userData.s;
       const distance = Math.abs(center - rig.s);
-      chunk.visible = distance < 1470;
-      if (chunk.visible) {
+      const show = distance < 1470;
+      if (show) {
+        if (chunk.userData.resident === false) {
+          if (chunk.name === "vegetation" && chunk.userData.grove) {
+            const rebuilt = makeGrove(chunk.userData.grove, center);
+            ground.remove(chunk);
+            ground.add(rebuilt);
+            rebuilt.userData.resident = true;
+            groveDetail(rebuilt, rig.s, tier, camera.position, maps);
+            continue;
+          }
+          const job = terrain.find((j) => j.s === center);
+          if (job) {
+            const rebuilt = job.build();
+            ground.remove(chunk);
+            ground.add(rebuilt);
+            rebuilt.userData.resident = true;
+            continue;
+          }
+        }
+        chunk.visible = true;
         chunk.userData.resident = true;
         if (chunk.name === "vegetation") groveDetail(chunk as Group,rig.s,tier,camera.position,maps);
-      } else if (distance > 1670 && chunk.userData.resident) {
-        // Release GPU buffers. CPU arrays are reusable on reverse navigation.
-        chunk.userData.resident = false;
-        chunk.traverse(o => {
-          if (!(o instanceof Mesh)) return;
-          o.geometry.dispose();
-          o.userData.near?.dispose();
-          o.userData.far?.dispose();
-          if (o instanceof InstancedMesh) o.dispose();
-        });
+      } else {
+        chunk.visible = false;
+        if (distance > 1670 && chunk.userData.resident) {
+          // Release GPU buffers. CPU arrays are reusable on reverse navigation.
+          chunk.userData.resident = false;
+          chunk.traverse(o => {
+            if (!(o instanceof Mesh)) return;
+            o.geometry.dispose();
+            o.userData.near?.dispose();
+            o.userData.far?.dispose();
+            if (o instanceof InstancedMesh) o.dispose();
+            if (chunk.name === "vegetation" && o.material) {
+              for (const m of [o.material].flat()) m.dispose();
+            }
+          });
+        }
       }
     }
     sea.visible = rig.s > 1520;

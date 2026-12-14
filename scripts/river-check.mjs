@@ -167,10 +167,26 @@ try {
       }
     }
     console.log(quality,Object.keys(treePack).length,"specimens passed near/far/near");
-    for (const aspect of [390 / 844, 16 / 9, 2.3]) {
-      const camera = new PerspectiveCamera(aspect < 0.8 ? 68 : 55, aspect, 0.5, 7000);
+    const { propPack } = await get("propPack");
+    const { decodeSpecimen } = await get("meshPack");
+    for (const [key, encoded] of Object.entries(propPack)) {
+      const geom = decodeSpecimen(encoded);
+      for (const a of Object.values(geom.attributes)) assert.ok(a.array.every(Number.isFinite), "non-finite prop " + key);
+      assert.ok(geom.index && geom.index.array.every(i => i < geom.attributes.position.count), "bad prop index " + key);
+      geom.dispose();
+    }
+    console.log(quality, Object.keys(propPack).length, "Blender props verified");
+    const { milestoneS, dockS, lanternS, screenS } = await get("layout");
+    const stops = [
+      ...milestones.map((m, i) => ({ label: `milestone:${m.title.es}`, s: milestoneS(i, milestones.length) })),
+      ...experience.map((e, i) => ({ label: `job:${e.id}`, s: dockS(i) })),
+      ...visibleProjects.map((p, i) => ({ label: `project:${p.id}`, s: lanternS(i, visibleProjects.length) })),
+      ...pitches.map((p, i) => ({ label: `pitch:${p.id}`, s: screenS(i) })),
+    ];
+    for (const aspect of [360 / 800, 390 / 844, 430 / 932, 16 / 9, 2.3]) {
+      const camera = new PerspectiveCamera(aspect < 0.8 ? 68 : aspect < 1.2 ? 62 : 55, aspect, 0.5, 7000);
       const rig = new CameraRig(camera, landmarks.pois);
-      let previous, maxTurn = 0;
+      let previous, maxTurn = 0, maxTurnS = 0;
       for (let s = 0; s <= S.end; s += 2) {
         rig.jump(s);
         rig.update(s, 1 / 60, 0, true);
@@ -179,7 +195,10 @@ try {
         landmarks.update(1, camera.position, atmosphere, s, false);
         lights.update(water, camera.position, atmosphere.lamps);
         const dir = camera.getWorldDirection(lamp.clone());
-        if (previous) maxTurn = Math.max(maxTurn, dir.angleTo(previous));
+        if (previous) {
+          const turn = dir.angleTo(previous);
+          if (turn > maxTurn) { maxTurn = turn; maxTurnS = s; }
+        }
         previous = dir;
         assert.ok(camera.position.toArray().every(Number.isFinite));
         if (s === S.mouth || s === S.end) {
@@ -187,7 +206,25 @@ try {
           assert.ok(Math.abs(p.x) < 0.9 && p.y > 0.35 && p.y < 0.9 && Math.abs(p.z) < 1);
         }
       }
-      assert.ok(maxTurn < Math.PI / 18, "camera jump exceeds 10 degrees per 2 m");
+      for (const stop of stops) {
+        const poi = landmarks.pois.find((item) => Math.abs(item.s - stop.s) < 0.5);
+        assert.ok(poi, "missing POI for " + stop.label);
+        rig.jump(stop.s);
+        rig.update(stop.s, 1 / 60, 0, true);
+        camera.updateMatrixWorld();
+        const p = poi.pos.clone().project(camera);
+        const xPct = 50 * (1 + p.x);
+        const yPct = 50 * (1 - p.y);
+        assert.ok(Math.abs(p.z) < 1, `${stop.label} behind camera at aspect ${aspect.toFixed(2)}`);
+        if (aspect < 0.6) {
+          assert.ok(xPct >= 15 && xPct <= 85 && yPct >= 10 && yPct <= 60,
+            `${stop.label} portrait out of frame (${xPct.toFixed(1)}%, ${yPct.toFixed(1)}%) at aspect ${aspect.toFixed(2)}`);
+        } else if (Math.abs(aspect - 16 / 9) < 0.05) {
+          assert.ok(xPct >= 15 && xPct <= 88,
+            `${stop.label} desktop out of frame (${xPct.toFixed(1)}%, ${yPct.toFixed(1)}%)`);
+        }
+      }
+      assert.ok(maxTurn < Math.PI / 18, `camera jump exceeds 10 degrees per 2 m (${(maxTurn * 180 / Math.PI).toFixed(2)}° at s=${maxTurnS}, aspect=${aspect.toFixed(2)})`);
       console.log(quality, aspect.toFixed(2), "max turn", (maxTurn * 180 / Math.PI).toFixed(2));
     }
     landmarks.dispose();

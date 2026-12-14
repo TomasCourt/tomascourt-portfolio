@@ -164,9 +164,11 @@ export function boot() {
   >;
   const dialog = document.getElementById("player") as HTMLDialogElement;
   const video = document.getElementById("player-video") as HTMLVideoElement;
-  const openPitch = (id: string) => {
+  let pitchOpener: HTMLElement | null = null;
+  const openPitch = (id: string, opener?: HTMLElement | null) => {
     const p = pitchData[id];
     if (!p) return;
+    pitchOpener = opener ?? document.querySelector<HTMLElement>(`#pitch-${id} [data-pitch]`) ?? (document.activeElement as HTMLElement | null);
     dialog.classList.toggle("player--tall", p.aspect < 1);
     dialog.setAttribute("aria-label", p.title);
     video.poster = p.poster;
@@ -181,6 +183,9 @@ export function boot() {
     video.load();
     if (dialog.open) dialog.close();
     lenis?.start();
+    const opener = pitchOpener;
+    pitchOpener = null;
+    opener?.focus({ preventScroll: true });
   };
   // project galleries: thumbnails swap the main image
   document.querySelectorAll<HTMLElement>(".project__thumbs").forEach((strip) => {
@@ -196,7 +201,73 @@ export function boot() {
     );
   });
 
-  document.querySelectorAll<HTMLElement>("[data-pitch]").forEach((b) => b.addEventListener("click", () => openPitch(b.dataset.pitch!)));
+  // project gallery lightbox
+  const lightbox = document.getElementById("lightbox") as HTMLDialogElement;
+  const lbImg = document.getElementById("lightbox-img") as HTMLImageElement;
+  const lbCaption = document.getElementById("lightbox-caption")!;
+  const lbPrev = document.getElementById("lightbox-prev") as HTMLButtonElement;
+  const lbNext = document.getElementById("lightbox-next") as HTMLButtonElement;
+  let lbItems: string[] = [];
+  let lbIndex = 0;
+  let lbTitle = "";
+  let lbNote = "";
+  let lbOpener: HTMLElement | null = null;
+  const renderLightbox = () => {
+    const src = lbItems[lbIndex];
+    if (!src) return;
+    lbImg.src = src;
+    lbImg.alt = lbNote ? `${lbTitle}: ${lbNote}` : lbTitle;
+    const multi = lbItems.length > 1;
+    lbPrev.hidden = lbNext.hidden = !multi;
+    lbCaption.textContent = [lbTitle, lbNote, multi ? `${lbIndex + 1} / ${lbItems.length}` : ""].filter(Boolean).join(" · ");
+  };
+  const closeLightbox = () => {
+    if (lightbox.open) lightbox.close();
+    lbImg.removeAttribute("src");
+    lenis?.start();
+    const opener = lbOpener;
+    lbOpener = null;
+    opener?.focus({ preventScroll: true });
+  };
+  document.querySelectorAll<HTMLButtonElement>("[data-lightbox]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const img = btn.querySelector<HTMLImageElement>(".project__img");
+      const currentSrc = img?.getAttribute("src") || "";
+      const rawGallery = btn.dataset.gallery;
+      lbItems = rawGallery ? (JSON.parse(rawGallery) as string[]) : currentSrc ? [currentSrc] : [];
+      lbIndex = Math.max(0, lbItems.indexOf(currentSrc));
+      lbTitle = btn.dataset.title || "";
+      lbNote = btn.dataset.caption || "";
+      lbOpener = btn;
+      renderLightbox();
+      lightbox.showModal();
+      lenis?.stop();
+    });
+  });
+  lbPrev.addEventListener("click", () => {
+    if (lbItems.length < 2) return;
+    lbIndex = (lbIndex - 1 + lbItems.length) % lbItems.length;
+    renderLightbox();
+  });
+  lbNext.addEventListener("click", () => {
+    if (lbItems.length < 2) return;
+    lbIndex = (lbIndex + 1) % lbItems.length;
+    renderLightbox();
+  });
+  document.getElementById("lightbox-close")!.addEventListener("click", closeLightbox);
+  lightbox.addEventListener("click", (e) => {
+    if (e.target === lightbox) closeLightbox();
+  });
+  lightbox.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    closeLightbox();
+  });
+  lightbox.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft") lbPrev.click();
+    if (e.key === "ArrowRight") lbNext.click();
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-pitch]").forEach((b) => b.addEventListener("click", () => openPitch(b.dataset.pitch!, b)));
   document.getElementById("player-close")!.addEventListener("click", closePitch);
   dialog.addEventListener("click", (e) => {
     if (e.target === dialog) closePitch();
@@ -246,23 +317,35 @@ export function boot() {
     riverAudio(dialog, () => sAt(window.scrollY)/S.end);
     const narrow = matchMedia("(max-width: 720px)");
     const es = root.lang.startsWith("es");
-    document.querySelectorAll<HTMLElement>(".job__bullets, .project__status").forEach((el,i) => {
+    document.querySelectorAll<HTMLElement>(".job__bullets, .project__status, #como-trabajo .chips").forEach((el,i) => {
       const details = document.createElement("div");
       details.id = "details-" + i;
       const more = document.createElement("button");
       more.type = "button";
       more.className = "expand";
       more.setAttribute("aria-controls",details.id);
-      const tags = el.nextElementSibling;
-      el.before(more,details);
-      details.append(el);
-      if (tags?.matches(".chips")) details.append(tags);
+      const isStack = el.closest("#como-trabajo") !== null;
+      const keepFirst = el.matches(".job__bullets[data-keep-first]");
+      if (keepFirst && el.children.length > 1) {
+        const extra = document.createElement("ul");
+        extra.className = "job__bullets job__bullets--extra";
+        while (el.children.length > 1) extra.append(el.children[1]);
+        el.after(more, details);
+        details.append(extra);
+      } else {
+        const tags = el.nextElementSibling;
+        el.before(more, details);
+        details.append(el);
+        if (tags?.matches(".chips")) details.append(tags);
+      }
       let expanded = false;
       const refresh = () => {
         more.hidden = !narrow.matches;
         details.hidden = narrow.matches && !expanded;
         more.setAttribute("aria-expanded", String(!details.hidden));
-        more.textContent = expanded ? (es ? "Ver menos −" : "Show less −") : (es ? "Ver detalles +" : "Show details +");
+        more.textContent = isStack
+          ? (expanded ? (es ? "Ocultar tecnologías −" : "Hide stack −") : (es ? "Ver tecnologías +" : "Show stack +"))
+          : (expanded ? (es ? "Ver menos −" : "Show less −") : (es ? "Ver detalles +" : "Show details +"));
       };
       more.onclick = () => { expanded = !expanded; refresh(); };
       narrow.addEventListener("change",refresh);
@@ -284,8 +367,8 @@ export function boot() {
     const align = () => {
       buildAnchors();
       const y = entry.id === "top" ? 0 : clamp(sectionCenter(entry),0,maxScroll);
+      window.scrollTo(0,y);
       if (lenis) lenis.scrollTo(y,{immediate:true});
-      else window.scrollTo(0,y);
     };
     align();
     const initialY = window.scrollY;

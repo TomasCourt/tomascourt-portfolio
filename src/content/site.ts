@@ -27,6 +27,11 @@ export const ui = {
   river: { es: "Volver al río", en: "Back to the river" },
   portraitAlt: { es: "Retrato de Tomás Court", en: "Portrait of Tomás Court" },
   showImage: { es: "Ver imagen", en: "Show image" },
+  zoomImage: { es: "Ampliar imagen", en: "Expand image" },
+  prevImage: { es: "Imagen anterior", en: "Previous image" },
+  nextImage: { es: "Siguiente imagen", en: "Next image" },
+  backToProjects: { es: "Ver proyectos", en: "Back to projects" },
+  backToStart: { es: "Volver al inicio", en: "Back to start" },
   scrollHint: { es: "Desliza para bajar el río", en: "Scroll to follow the river" },
   skip: { es: "Saltar al contacto", en: "Skip to contact" },
   nav: {

@@ -135,7 +135,9 @@ const fragment = /* glsl */ `
     float wake = (1.0-smoothstep(0.08,0.56,abs(across - 0.86 - abs(along)*0.21 + (n-0.5)*0.63)))
       * (1.0-smoothstep(2.0,14.0,abs(along))) * uWake;
     float shore = length(p-uShore);
-    float breaker = (1.0-smoothstep(0.4,2.1,abs(shore-44.0-2.4*sin(uTime*0.9)-n*4.5)));
+    float breaker1 = 1.0 - smoothstep(0.4, 2.2, abs(shore - 44.0 - 2.4 * sin(uTime * 0.9) - n * 4.5));
+    float breaker2 = (1.0 - smoothstep(0.5, 2.6, abs(shore - 61.0 - 2.2 * sin(uTime * 0.9 + 1.8) - n * 5.0))) * 0.62;
+    float breaker = max(breaker1, breaker2);
     float depth = (1.0-smoothstep(0.18,1.0,vEdge))*(1.0-fres);
     col *= 1.0 - depth * 0.14;
     float foam = clamp(max(edgeFoam,fallFoam) + (wake*0.48+breaker*0.77)*n,0.0,1.0);

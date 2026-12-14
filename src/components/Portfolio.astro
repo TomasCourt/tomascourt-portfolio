@@ -48,6 +48,7 @@ const nav = [
 ];
 const stops = [...nav.slice(0,3), {href:"#como-trabajo", label:t(chapters.how.title)},
   ...nav.slice(3,5), {href:"#fuera-del-codigo", label:t(chapters.away.title)}, nav[5]];
+const pitchIds = new Set(pitches.map((p) => p.id));
 const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title, ...p.video }]));
 ---
 
@@ -178,7 +179,7 @@ const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title,
             <p class="job__role">{t(job.role)}</p>
           </header>
           <p class="job__summary">{t(job.summary)}</p>
-          <ul class="job__bullets">
+          <ul class="job__bullets" data-keep-first={job.current ? "1" : undefined}>
             {job.bullets.map((b) => <li>{t(b)}</li>)}
           </ul>
         </article>
@@ -221,7 +222,17 @@ const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title,
         <article class="card card--project reveal">
           {p.image && (
             <figure class={`project__media${p.image.endsWith(".svg") || p.image.endsWith(".png") ? " project__media--logo" : ""}`}>
-              <img class="project__img" src={p.image} alt={p.caption ? `${p.name}: ${t(p.caption)}` : ""} loading="lazy" decoding="async" />
+              <button
+                class="project__zoom"
+                type="button"
+                data-lightbox
+                data-title={p.name}
+                data-caption={p.caption ? t(p.caption) : undefined}
+                data-gallery={p.gallery ? JSON.stringify(p.gallery) : undefined}
+                aria-label={`${t(ui.zoomImage)}: ${p.name}`}
+              >
+                <img class="project__img" src={p.image} alt={p.caption ? `${p.name}: ${t(p.caption)}` : p.name} loading="lazy" decoding="async" />
+              </button>
               {p.caption && <figcaption class="project__caption">{t(p.caption)}</figcaption>}
               {p.gallery && p.gallery.length > 1 && (
                 <div class="project__thumbs">
@@ -245,6 +256,11 @@ const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title,
             <ul class="chips chips--small">
               {p.tags.map((tag) => <li>{lang === "en" ? (tagEn[tag] ?? tag) : tag}</li>)}
             </ul>
+            {pitchIds.has(p.id) && (
+              <button class="pill pill--ghost project__pitch" type="button" data-pitch={p.id}>
+                ▶ {t(ui.watch)}
+              </button>
+            )}
             {p.link && (
               <a class="link" href={p.link} target="_blank" rel="noopener">
                 {t(ui.visit)} ↗
@@ -329,6 +345,10 @@ const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title,
         <a class="pill" href={profile.github} target="_blank" rel="noopener">GitHub ↗</a>
         <a class="pill" href={profile.cv} download>{t(ui.cv)}</a>
       </div>
+      <div class="contact__return">
+        <a class="link" href="#proyectos" data-nav>{t(ui.backToProjects)}</a>
+        <a class="link" href="#top" data-nav>{t(ui.backToStart)}</a>
+      </div>
       <p class="footnote">{t(ui.footer)} © {new Date().getFullYear()} {profile.name}.</p>
     </article>
     </div>
@@ -341,6 +361,16 @@ const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title,
   <div class="player__frame">
     <video id="player-video" controls playsinline preload="none"></video>
     <button class="player__close" type="button" id="player-close" aria-label={t(ui.close)}>×</button>
+  </div>
+</dialog>
+
+<dialog class="lightbox" id="lightbox" aria-label={t(ui.zoomImage)}>
+  <div class="lightbox__frame">
+    <img id="lightbox-img" alt="" />
+    <p class="lightbox__meta" id="lightbox-caption"></p>
+    <button class="lightbox__nav lightbox__nav--prev" type="button" id="lightbox-prev" aria-label={t(ui.prevImage)}>‹</button>
+    <button class="lightbox__nav lightbox__nav--next" type="button" id="lightbox-next" aria-label={t(ui.nextImage)}>›</button>
+    <button class="player__close" type="button" id="lightbox-close" aria-label={t(ui.close)}>×</button>
   </div>
 </dialog>
 
