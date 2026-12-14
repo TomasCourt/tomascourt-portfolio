@@ -137,7 +137,9 @@ export class Particles {
     this.group.add(mist);
   }
 
-  update(time: number, scale: number, fireflyLevel: number) {
+  update(time: number, scale: number, fireflyLevel: number, s: number) {
+    this.group.children[0].visible = fireflyLevel > 0.01;
+    this.group.children[1].visible = s < 540;
     this.fireflies.uniforms.uTime.value = time;
     this.fireflies.uniforms.uScale.value = scale;
     this.fireflies.uniforms.uLevel.value = fireflyLevel;

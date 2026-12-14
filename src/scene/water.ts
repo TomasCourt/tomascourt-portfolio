@@ -2,6 +2,7 @@
 // catches the sun and mirrors the nearest lamps and lanterns at night.
 
 import {
+  DataTexture, RepeatWrapping, LinearFilter, LinearMipmapLinearFilter,
   BufferGeometry,
   CircleGeometry,
   Color,
@@ -59,27 +60,18 @@ const fragment = /* glsl */ `
   varying float vEdge;
   varying float vFoam;
 
-  float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-  float vnoise(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-               mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
-  }
-  vec2 grad(vec2 p) {
-    const float e = 0.08;
-    return vec2(vnoise(p + vec2(e, 0.0)) - vnoise(p - vec2(e, 0.0)),
-                vnoise(p + vec2(0.0, e)) - vnoise(p - vec2(0.0, e))) / (2.0 * e);
-  }
+  uniform sampler2D uRipples;
+  uniform int uCount;
 
   void main() {
     vec2 p = vWorld.xz;
     vec2 off = vFlow.xy * uTime * vFlow.z;
     vec2 drift = vec2(uTime * 0.07, uTime * 0.045);
-    vec2 g = grad(p * 0.32 - off * 0.32) * 0.55
-           + grad(p * 0.95 - off * 0.95 + 17.0) * 0.3
-           + grad(p * 0.09 + drift) * 0.7;
-    vec3 N = normalize(vec3(-g.x * 0.28, 1.0, -g.y * 0.28));
+    vec4 a = texture2D(uRipples, (p - off) * 0.043);
+    vec4 b = texture2D(uRipples, (mat2(0.8, -0.6, 0.6, 0.8) * (p - off * 0.72) + drift) * 0.105);
+    vec4 swell = texture2D(uRipples, (p + drift * 3.0) * 0.014);
+    vec2 g = (a.xy - 0.5) * 0.24 + (b.xy - 0.5) * 0.115 + (swell.xy - 0.5) * 0.28;
+    vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
     vec3 toCam = cameraPosition - vWorld;
     float dist = length(toCam);
     vec3 V = toCam / dist;
@@ -97,6 +89,7 @@ const fragment = /* glsl */ `
 
     // lamps and lanterns reflected as soft streaks
     for (int i = 0; i < ${MAX_WATER_LIGHTS}; i++) {
+      if (i >= uCount) break;
       vec4 L = uLights[i];
       if (L.w <= 0.0) continue;
       vec3 toL = L.xyz - vWorld;
@@ -106,8 +99,12 @@ const fragment = /* glsl */ `
       col += uLightCols[i] * L.w * streak / (1.0 + dl * dl * 0.0012);
     }
 
-    float n = vnoise(p * 1.3 - off * 1.3) * 0.6 + vnoise(p * 4.1 - off * 3.2) * 0.4;
-    float edgeFoam = smoothstep(0.82, 1.02, vEdge + (n - 0.5) * 0.3) * 0.55;
+    float n = a.z * 0.48 + b.w * 0.52;
+    float shallows = smoothstep(0.48, 0.98, vEdge);
+    float caustic = pow(max(0.0, 1.0 - abs(a.w - b.z) * 4.5), 3.0);
+    col += vec3(0.16, 0.32, 0.26) * caustic * shallows * uLightI * (1.0 - fres);
+    col = mix(col, uShallow * uAmbient, shallows * 0.28);
+    float edgeFoam = smoothstep(0.9, 1.045, vEdge + (n - 0.5) * 0.3) * 0.55;
     float fallFoam = vFoam * smoothstep(0.2, 0.7, n + vFoam * 0.35);
     float foam = clamp(max(edgeFoam, fallFoam), 0.0, 1.0);
     vec3 foamCol = vec3(0.93, 0.96, 0.98) * (uAmbient * 0.9 + 0.1);
@@ -121,6 +118,31 @@ const fragment = /* glsl */ `
   }
 `;
 
+// Periodic slopes and two independent foam channels. Generated once, with
+// trilinear filtering to keep distant ripples stable during motion.
+function ripples() {
+  const n = 128, data = new Uint8Array(n * n * 4);
+  const byte = (v: number) => Math.round(255 * clamp(0.5 + v * 0.19, 0, 1));
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const u = x * Math.PI * 2 / n, v = y * Math.PI * 2 / n;
+    const k = 4 * (y * n + x);
+    const a = Math.sin(3*u + 7*v + 1.7*Math.sin(5*u - v));
+    const b = Math.cos(7*u - 5*v + 2*Math.sin(4*v + u));
+    const c = Math.sin(11*v + 2*u + 1.8*b);
+    const d = Math.cos(15*u - 9*v + 2*a);
+    data[k] = byte(b + 0.5*a + 0.45*d);
+    data[k+1] = byte(a + 0.7*c - 0.55*b);
+    data[k+2] = byte(a + b + d);
+    data[k+3] = byte(c + d - b);
+  }
+  const tex = new DataTexture(data, n, n);
+  tex.wrapS = tex.wrapT = RepeatWrapping;
+  tex.magFilter = LinearFilter;
+  tex.minFilter = LinearMipmapLinearFilter;
+  tex.generateMipmaps = tex.needsUpdate = true;
+  return tex;
+}
+
 export function createWaterMaterial() {
   const lights = Array.from({ length: MAX_WATER_LIGHTS }, () => new Vector4(0, 0, 0, 0));
   const lightCols = Array.from({ length: MAX_WATER_LIGHTS }, () => new Color(0, 0, 0));
@@ -129,6 +151,8 @@ export function createWaterMaterial() {
     fragmentShader: fragment,
     uniforms: {
       uTime: { value: 0 },
+      uRipples: { value: ripples() },
+      uCount: { value: 0 },
       uLightDir: { value: new Vector3(0, 1, 0) },
       uLightColor: { value: new Color() },
       uLightI: { value: 1 },
@@ -242,11 +266,15 @@ export class WaterLights {
     this.items.push({ pos, color, intensity, nightOnly });
   }
 
-  update(m: ShaderMaterial, camPos: Vector3, lamps: number) {
+  update(m: ShaderMaterial, camPos: Vector3, lamps: number, limit = MAX_WATER_LIGHTS) {
     const lights = m.uniforms.uLights.value as Vector4[];
     const cols = m.uniforms.uLightCols.value as Color[];
     this.order.length = 0;
-    for (let i = 0; i < this.items.length; i++) this.order.push(i);
+    for (let i = 0; i < this.items.length; i++) {
+      const lamp = this.items[i];
+      if ((!lamp.nightOnly || lamps > 0.01) && lamp.pos.distanceToSquared(camPos) < 260 ** 2) this.order.push(i);
+    }
+    m.uniforms.uCount.value = Math.min(limit, this.order.length);
     this.order.sort((a, b) => this.items[a].pos.distanceToSquared(camPos) - this.items[b].pos.distanceToSquared(camPos));
     for (let k = 0; k < MAX_WATER_LIGHTS; k++) {
       const it = this.items[this.order[k]];

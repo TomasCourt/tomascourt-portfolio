@@ -11,6 +11,7 @@ import {
   CylinderGeometry,
   DodecahedronGeometry,
   DoubleSide,
+  Float32BufferAttribute,
   Group,
   InstancedMesh,
   Matrix4,
@@ -140,6 +141,9 @@ export class Landmarks {
     video?: HTMLVideoElement;
     videoTex?: VideoTexture;
     poster?: Texture;
+    still: string;
+    requested?: boolean;
+    denied?: boolean;
     playing: boolean;
   }[] = [];
   private labels: { sprite: Sprite; near: number; far: number }[] = [];
@@ -150,6 +154,9 @@ export class Landmarks {
   private lanternMat = new MeshStandardMaterial({ color: "#f8dcae", emissive: "#ffae52", emissiveIntensity: 1.6, roughness: 0.6 });
   private glassMat = new MeshBasicMaterial({ color: new Color(2.4, 2.0, 1.3) });
   private solid = new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.85 });
+  private yacht = new Group();
+  private condor = new Group();
+  private driftPose = new Object3D();
   private tmp = new Vector3();
 
   constructor(
@@ -171,6 +178,7 @@ export class Landmarks {
     this.drifting();
     data.pitches.forEach((p, i) => this.screen(i, p));
     this.lighthouse();
+    this.horizon();
   }
 
   // -------------------------------------------------------------------------
@@ -489,6 +497,11 @@ export class Landmarks {
     const raft = mergeGeometries([
       paint(new CylinderGeometry(1.35, 1.2, 0.34, 9), "#7a5a3c"),
       paint(new CylinderGeometry(0.1, 0.1, 0.5, 5).translate(0, 0.42, 0), "#3a2a1e"),
+      ...Array.from({ length: 6 }, (_, k) => {
+        const r = k * Math.PI / 3;
+        return paint(new CylinderGeometry(0.035, 0.045, 1.2, 4)
+          .translate(Math.cos(r) * 0.58, 1.23, Math.sin(r) * 0.58), "#573124");
+      }),
       paint(new ConeGeometry(0.72, 0.42, 8).translate(0, 2.05, 0), "#3a2a1e"),
       paint(new CylinderGeometry(0.66, 0.66, 0.08, 8).translate(0, 0.64, 0), "#3a2a1e"),
     ])!;
@@ -598,13 +611,7 @@ export class Landmarks {
     panel.position.copy(center).addScaledVector(face, 0.02);
     panel.rotation.y = yaw;
     this.group.add(panel);
-    new TextureLoader().load(p.poster, (t) => {
-      t.colorSpace = SRGBColorSpace;
-      mat.map = t;
-      mat.needsUpdate = true;
-      const sc = this.screens.find((x) => x.panel === panel);
-      if (sc) sc.poster = t;
-    });
+
 
     // string lights across the lawn
     const a = new Vector3(-w / 2 - 3, -h / 2 - lift + 4.2, 5).applyMatrix4(M);
@@ -617,7 +624,7 @@ export class Landmarks {
     }
 
     this.lights.add(center.clone(), new Color("#b9c8ff"), 0.9, false);
-    this.screens.push({ panel, center, loop: p.loop, playing: false });
+    this.screens.push({ panel, center, still: p.poster, loop: p.loop, playing: false });
     this.pickables.push({ object: panel, type: "pitch", id: p.id });
     this.pois.push({ s, pos: center.clone(), side, range: 85, strength: 0.6 });
 
@@ -631,6 +638,27 @@ export class Landmarks {
   }
 
   // -------------------------------------------------------------------------
+
+  /** A small reference to Hope where the current meets the Pacific. */
+  private horizon() {
+    const cloth = new MeshBasicMaterial({ color: "#ffe1ac", side: DoubleSide });
+    const sail = new BufferGeometry();
+    sail.setAttribute("position", new Float32BufferAttribute([
+      0,1,0, 0,8,0, -3.2,1,0.45, 0.25,1,0, 0.25,6.8,0, 2.8,1,-0.28
+    ], 3));
+    const hull = new Mesh(boatGeometry("#faf1dc"), this.solid);
+    hull.scale.set(1.85, 1.6, 1.3);
+    this.yacht.add(hull, new Mesh(sail, cloth),
+      new Mesh(paint(new CylinderGeometry(0.045, 0.07, 8.5, 5).translate(0, 4.25, 0), "#865730"), this.solid));
+    const wing = new BufferGeometry();
+    wing.setAttribute("position", new Float32BufferAttribute([
+      0,0,0.45, -2.9,0.46,-0.45, -0.6,0,-0.55,
+      0,0,0.45, 2.9,0.46,-0.45, 0.6,0,-0.55,
+      -0.6,0,-0.55, 0.6,0,-0.55, 0,0,0.85
+    ], 3));
+    this.condor.add(new Mesh(wing, new MeshBasicMaterial({ color: "#30283a", side: DoubleSide })));
+    this.group.add(this.yacht, this.condor);
+  }
 
   private lighthouse() {
     const s = S.lighthouse;
@@ -725,12 +753,26 @@ export class Landmarks {
 
   // -------------------------------------------------------------------------
 
-  update(time: number, camPos: Vector3, a: Atmosphere) {
+  update(time: number, camPos: Vector3, a: Atmosphere, position: number, animate: boolean) {
+    this.condor.visible = position < 85;
+    if (this.condor.visible) {
+      const arc = time * 0.15;
+      this.condor.position.set(-14 + 42 * Math.sin(arc), 291 + 4 * Math.sin(2 * arc), 51 + 31 * Math.cos(arc));
+      this.condor.rotation.set(0, arc, 0.24 * Math.cos(arc));
+    }
+    this.yacht.visible = position > 2350;
+    if (this.yacht.visible) {
+      const f = frameAt(2820);
+      const v = 15 + 12 * Math.sin(time * 0.06);
+      this.yacht.position.set(f.x + f.rx*v, waterLevel(2820) + 0.18 + 0.13*Math.sin(time), f.z + f.rz*v);
+      this.yacht.rotation.set(0.04 * Math.cos(time), 0.4, 0.11 * Math.sin(time * 0.7));
+    }
     const lamps = a.lamps;
     this.windowMat.color.copy(WARM).multiplyScalar(0.12 + 2.2 * lamps);
     this.lanternMat.emissiveIntensity = 1.2 + 2.2 * lamps;
 
     for (const b of this.bobbers) {
+      if (b.base.distanceToSquared(camPos) > 400 ** 2) continue;
       const y = Math.sin(time * 1.1 + b.phase) * 0.12;
       b.obj.position.set(b.base.x, b.base.y + y, b.base.z);
       b.obj.rotation.set(Math.sin(time * 0.9 + b.phase) * 0.04, time * 0.05 + b.phase, Math.cos(time * 0.8 + b.phase) * 0.04);
@@ -746,10 +788,11 @@ export class Landmarks {
       l.sprite.visible = o > 0.01;
     }
 
-    if (this.drifters) {
+    if (this.drifters) this.drifters.mesh.visible = position > 1330 && position < 3200;
+    if (this.drifters?.mesh.visible) {
       const { mesh, s0, frac, glows, from, to } = this.drifters;
       const span = to - from;
-      const o = new Object3D();
+      const o = this.driftPose;
       for (let k = 0; k < s0.length; k++) {
         const s = from + ((s0[k] - from + time * 1.15) % span);
         const R = halfWidth(s);
@@ -766,13 +809,28 @@ export class Landmarks {
       mesh.instanceMatrix.needsUpdate = true;
     }
 
-    if (this.beams) this.beams.rotation.y = time * 0.55;
+    if (this.beams) {
+      this.beams.visible = position > 2030;
+      if (this.beams.visible) this.beams.rotation.y = time * 0.36;
+    }
     if (this.beamMat) this.beamMat.uniforms.uLevel.value = 0.22 * a.lamps;
 
     for (const sc of this.screens) {
       const d = sc.center.distanceTo(camPos);
-      if (d < 230 && !sc.playing) this.playScreen(sc);
-      else if (d > 320 && sc.playing) {
+      if (d < 550 && !sc.requested) {
+        sc.requested = true;
+        new TextureLoader().load(sc.still, t => {
+          if (this.disposed) return t.dispose();
+          t.colorSpace = SRGBColorSpace;
+          sc.poster = t;
+          if (sc.videoTex) return;
+          const mat = sc.panel.material as MeshBasicMaterial;
+          mat.map = t;
+          mat.needsUpdate = true;
+        });
+      }
+      if (animate && d < 180 && !sc.playing && !sc.denied) this.playScreen(sc);
+      else if ((!animate || d > 230) && sc.playing) {
         sc.video?.pause();
         sc.playing = false;
       }
@@ -806,11 +864,22 @@ export class Landmarks {
       );
     }
     sc.video.play().catch(() => {
+      sc.denied = !sc.video?.paused || sc.playing;
       sc.playing = false;
     });
   }
 
-  /** Pause videos and free GPU memory when the page is hidden. */
+  private disposed = false;
+  dispose() {
+    this.disposed = true;
+    this.pauseAll();
+    for (const sc of this.screens) {
+      sc.video?.removeAttribute("src");
+      sc.video?.load();
+      if (sc.videoTex) sc.poster?.dispose();
+    }
+  }
+
   pauseAll() {
     for (const sc of this.screens) {
       sc.video?.pause();

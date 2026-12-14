@@ -42,7 +42,7 @@ const fragment = /* glsl */ `
     vec3 d = normalize(vDir);
     float h = d.y;
     vec3 col = mix(uHorizon, uZenith, pow(smoothstep(-0.02, 0.62, h), 0.65));
-    col = mix(col, uGround, smoothstep(0.0, -0.3, h));
+    col = mix(col, uGround, (1.0 - smoothstep(-0.3, 0.0, h)));
 
     float sunUp = smoothstep(-0.25, 0.05, uSunDir.y);
     float sd = max(dot(d, uSunDir), 0.0);
@@ -67,11 +67,16 @@ const fragment = /* glsl */ `
       if (r > 0.982) {
         vec3 q = fract(sp) - 0.5;
         float tw = 0.65 + 0.35 * sin(uTime * (1.5 + r * 3.0) + r * 80.0);
-        float st = smoothstep(0.16, 0.0, length(q)) * tw;
+        float st = (1.0 - smoothstep(0.0, 0.16, length(q))) * tw;
         col += vec3(0.9, 0.93, 1.0) * st * uStars * smoothstep(0.02, 0.3, h) * (1.0 - c * 0.8);
       }
     }
 
+    if (uNight > 0.01 && h > 0.0) {
+      float dust = dot(d, normalize(vec3(0.42, 0.65, 0.63)));
+      col += vec3(0.035, 0.027, 0.064) * exp(-36.0 * dust * dust)
+        * fbm(d.xz * 6.0) * uNight * smoothstep(0.0, 0.25, h);
+    }
     // moon
     float md = dot(d, uMoonDir);
     col += vec3(0.95, 0.96, 1.0) * smoothstep(0.99955, 0.99975, md) * 2.4 * uNight;
@@ -104,7 +109,7 @@ export function createSky() {
   const mesh = new Mesh(new SphereGeometry(1000, 48, 24), material);
   mesh.name = "sky";
   mesh.frustumCulled = false;
-  mesh.renderOrder = -10;
+  mesh.renderOrder = 10;
   return mesh;
 }
 

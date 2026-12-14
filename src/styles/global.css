@@ -2,7 +2,7 @@
   --ink: #fbf6ec;
   --ink-dim: rgba(251, 246, 236, 0.78);
   --ink-faint: rgba(251, 246, 236, 0.55);
-  --glass: rgba(11, 15, 26, 0.56);
+  --glass: rgba(11, 15, 26, 0.65);
   --glass-strong: rgba(9, 12, 22, 0.78);
   --line: rgba(255, 255, 255, 0.12);
   --accent: #f3b768;
@@ -84,12 +84,12 @@ button {
 
 .loader {
   position: fixed;
-  inset: 0;
-  z-index: 50;
-  display: grid;
-  place-items: center;
-  background: radial-gradient(80% 70% at 50% 60%, #2a2f55 0%, #141a33 55%, #0b0f1e 100%);
-  transition: opacity 0.9s ease, visibility 0.9s;
+  z-index: 10;
+  bottom: 2svh;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  transition: opacity 0.4s ease, visibility 0.4s;
 }
 
 .loader.is-done {
@@ -178,7 +178,7 @@ button {
   z-index: 20;
   display: flex;
   align-items: center;
-  gap: 28px;
+  gap: clamp(10px, 1.45vw, 24px);
   padding: 18px var(--gutter);
   transition: background 0.4s, backdrop-filter 0.4s, padding 0.4s;
 }
@@ -1275,4 +1275,61 @@ button {
     text-align: center;
     border-radius: 14px;
   }
+}
+
+/* The text and CV remain usable during shader compilation. */
+body { background: linear-gradient(163deg, #293855, #ad7c72 46%, #24495b 75%, #112033) fixed; }
+#scene { opacity: 0; transition: opacity .65s ease; }
+.scene-ready #scene { opacity: 1; }
+.loader .loader__mark, .loader .loader__label { position: absolute; clip-path: inset(50%); }
+.loader__inner { gap: 0; }
+.loader .loader__bar { width: 112px; }
+.hero__lede, .hero__eyebrow { text-wrap: balance; text-shadow: 0 1px 5px #101725, 0 0 20px #141a2b; }
+.card h2, .card h3, .scroll-hint { text-wrap: balance; }
+.chapters { position: relative; }
+.chapters summary {
+  display: grid; place-items: center; list-style: none; cursor: pointer; width: 38px; height: 38px;
+  border-radius: 50%; border: 1px solid #ffffff42; background: #111a2d66;
+}
+.chapters summary::-webkit-details-marker { display: none; }
+.chapters nav {
+  position: absolute; right: 0; top: calc(100% + 10px); width: 210px; padding: 10px;
+  background: #111a2df7; border: 1px solid var(--line); border-radius: 17px;
+  box-shadow: 0 14px 50px #080d183b; max-height: 70svh; overflow: auto;
+}
+.chapters a { display: block; padding: 10px 14px; text-decoration: none; border-radius: 8px; }
+.chapters a:is(:focus-visible, :hover) { background: #ffffff13; }
+.chapters .reading-link { color: var(--accent); border-top: 1px solid var(--line); }
+.reading :is(#scene, .veil, .rail, .scroll-hint, .loader) { display: none; }
+.reading body { background: #131c2b; }
+.reading .beat, .reading .beat[data-side] {
+  min-height: 0; padding: 22px var(--gutter); justify-content: center;
+}
+.reading .beat--hero { padding-top: 128px; padding-bottom: 56px; }
+.reading .card, .reading .hero { width: min(100%, 760px); backdrop-filter: none; }
+.reading .end__stage { display: contents; }
+.reading .hero__name { font-size: clamp(56px, 8vw, 96px); }
+@media (max-width: 1090px) {
+  .nav { display: none; }
+  .topbar__actions { margin-left: auto; }
+}
+@media (max-width: 760px) {
+  .topbar, .topbar__actions { gap: 7px; }
+  .wordmark { font-size: clamp(14px, 4.4vw, 19px); white-space: nowrap; }
+  .topbar .pill { padding-inline: 9px; white-space: nowrap; }
+  .card, .project { backdrop-filter: none; -webkit-backdrop-filter: none; background: rgba(10,19,33,.82); }
+  .hero__eyebrow { font-size: 11px; letter-spacing: .15em; }
+  .hero__lede { font-size: 16px; line-height: 1.45; }
+  .beat.beat--hero { min-height: 100svh; padding-bottom: 19svh; }
+  .scroll-hint { white-space: nowrap; font-size: 10px; }
+  .beat.beat--end { padding-top: 34svh; }
+  .card--contact { padding: 20px 16px; }
+  .no-webgl .no-webgl-note { position: static; transform: none; margin: 0 auto; }
+}
+@media (max-width: 365px) {
+  .topbar { padding-inline: 10px; }
+  .topbar .pill { font-size: 11px; padding-inline: 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
 }

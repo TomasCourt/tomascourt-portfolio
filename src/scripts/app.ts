@@ -13,18 +13,28 @@ interface Anchor {
 
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 
-function webglAvailable() {
-  try {
-    const c = document.createElement("canvas");
-    return !!(c.getContext("webgl2") || c.getContext("webgl"));
-  } catch {
-    return false;
-  }
-}
-
 export function boot() {
   const root = document.documentElement;
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reading = new URLSearchParams(location.search).get("view") === "read";
+  const chapters = document.querySelector<HTMLDetailsElement>(".chapters")!;
+  const mode = chapters.querySelector<HTMLAnchorElement>(".reading-link")!;
+  if (reading) {
+    root.classList.add("reading");
+    mode.textContent = mode.dataset.river!;
+  }
+  mode.addEventListener("click", () => {
+    mode.href = location.pathname + (reading ? "" : "?view=read") + location.hash;
+  });
+  document.addEventListener("click", event => {
+    if (!chapters.contains(event.target as Node) || (event.target as Element).closest("a")) chapters.open = false;
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && chapters.open) {
+      chapters.open = false;
+      chapters.querySelector("summary")?.focus();
+    }
+  });
+  const reduced = reading || matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (reduced) root.classList.add("reduced-motion");
   const story = document.getElementById("story")!;
 
@@ -71,7 +81,7 @@ export function boot() {
     const y = target.id === "top" ? 0 : clamp(sectionCenter(target), 0, maxScroll);
     if (lenis) {
       const dist = Math.abs(y - window.scrollY);
-      lenis.scrollTo(y, { duration: clamp(dist / 2600, 1.1, 4.5) });
+      lenis.scrollTo(y, { duration: clamp(dist / 6300, 0.35, 1.05) });
     } else {
       window.scrollTo({ top: y, behavior: "auto" });
     }
@@ -212,8 +222,7 @@ export function boot() {
     setTimeout(() => loader.remove(), 900);
   };
   const canvas = document.getElementById("scene") as HTMLCanvasElement;
-  if (!webglAvailable()) {
-    root.classList.add("no-webgl");
+  if (reading) {
     hideLoader();
     return;
   }
@@ -239,7 +248,8 @@ export function boot() {
         },
       }),
     )
-    .then(() => {
+    .then((scene) => {
+      window.addEventListener("pagehide", e => { if (!e.persisted) scene.dispose(); });
       clearTimeout(failsafe);
       root.classList.add("scene-ready");
       requestAnimationFrame(hideLoader);

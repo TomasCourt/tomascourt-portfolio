@@ -37,18 +37,18 @@ export function paint(geo: BufferGeometry, hex: string) {
 
 export function pineGeometry() {
   return mergeGeometries([
-    paint(new CylinderGeometry(0.22, 0.32, 2.2, 5).translate(0, 1.1, 0), "#5a3f2b"),
-    paint(new ConeGeometry(2.3, 4.6, 7).translate(0, 3.9, 0), "#2f5a33"),
-    paint(new ConeGeometry(1.75, 3.8, 7).translate(0, 6.0, 0), "#356338"),
-    paint(new ConeGeometry(1.1, 2.8, 6).translate(0, 7.9, 0), "#3c6b3b"),
+    paint(new CylinderGeometry(0.25, 0.4, 3.4, 5).translate(0, 1.1, 0), "#5a3f2b"),
+    paint(new ConeGeometry(2.55, 3.5, 7).rotateZ(0.08).translate(0, 3.7, 0), "#355b52"),
+    paint(new ConeGeometry(2.05, 3.7, 6).rotateY(0.54).translate(0.14, 5.3, 0), "#487362"),
+    paint(new ConeGeometry(1.36, 3.9, 5).rotateZ(-0.07).translate(0, 7.1, 0), "#64896a"),
   ])!;
 }
 
 export function broadleafGeometry() {
   return mergeGeometries([
     paint(new CylinderGeometry(0.22, 0.34, 2.6, 5).translate(0, 1.3, 0), "#5f4430"),
-    paint(new IcosahedronGeometry(2.4, 0).scale(1, 0.85, 1).translate(0, 4.1, 0), "#5d8a36"),
-    paint(new IcosahedronGeometry(1.6, 0).translate(1.1, 4.9, 0.4), "#6a9940"),
+    paint(new IcosahedronGeometry(2.4, 0).scale(1, 0.85, 1).translate(0, 4.1, 0), "#658751"),
+    paint(new IcosahedronGeometry(1.6, 0).translate(1.1, 4.9, 0.4), "#8b9f59"),
   ])!;
 }
 
@@ -56,20 +56,25 @@ export function rockGeometry() {
   return paint(new DodecahedronGeometry(1, 0).scale(1.2, 0.75, 1), "#8a817a");
 }
 
-type Key = "pines" | "leafy" | "rocks";
+type Key = "pines" | "leafy" | "rocks" | "rush";
+function rushGeometry() {
+  return mergeGeometries(Array.from({ length: 5 }, (_, i) =>
+    paint(new ConeGeometry(0.12, 1.5 + i * 0.14, 3)
+      .translate(0, 0.79, 0).rotateZ(0.12 + 0.13 * i).rotateY(2.4 * i), "#a4b65d")))!;
+}
 
-export function buildVegetation(quality: Quality, sMax = 2880): Group {
+export function buildVegetation(quality: Quality, sMin: number, sMax: number): Group {
   const group = new Group();
   group.name = "vegetation";
   const scale = quality === "low" ? 0.4 : 1;
   const material = new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 });
-  const geos: Record<Key, BufferGeometry> = { pines: pineGeometry(), leafy: broadleafGeometry(), rocks: rockGeometry() };
-  const caps: Record<Key, number> = { pines: Math.round(3200 * scale), leafy: Math.round(1900 * scale), rocks: Math.round(1100 * scale) };
-  const counts: Record<Key, number> = { pines: 0, leafy: 0, rocks: 0 };
+  const geos: Record<Key, BufferGeometry> = { pines: pineGeometry(), leafy: broadleafGeometry(), rocks: rockGeometry(), rush: rushGeometry() };
+  const caps: Record<Key, number> = { pines: Math.round(3200 * scale), leafy: Math.round(1900 * scale), rocks: Math.round(1100 * scale), rush: 500 };
+  const counts: Record<Key, number> = { pines: 0, leafy: 0, rocks: 0, rush: 0 };
   const CHUNK = 420;
   const buckets = new Map<string, { key: Key; mats: number[]; cols: number[] }>();
 
-  const r = rng(4242);
+  const r = rng(4242 + Math.floor(sMin));
   const o = new Object3D();
   const c = new Color();
 
@@ -82,10 +87,10 @@ export function buildVegetation(quality: Quality, sMax = 2880): Group {
   const place = (key: Key, s: number, v: number, h: number, size: number, tint: Color) => {
     if (counts[key] >= caps[key]) return;
     const { x, z } = toWorld(s, v);
-    o.position.set(x, h - 0.35 * size, z);
+    o.position.set(x, h - (key === "rocks" ? 0.44 : 0.65) * size, z);
     if (key === "rocks") o.rotation.set(r() * 0.6, r() * Math.PI * 2, r() * 0.6);
     else o.rotation.set(0, r() * Math.PI * 2, 0);
-    o.scale.setScalar(size);
+    o.scale.set(size * (0.79 + 0.48 * r()), size * (0.8 + 0.54 * r()), size);
     o.updateMatrix();
     const id = `${key}:${Math.floor((s - S_MIN) / CHUNK)}`;
     let b = buckets.get(id);
@@ -95,9 +100,9 @@ export function buildVegetation(quality: Quality, sMax = 2880): Group {
     counts[key]++;
   };
 
-  const attempts = Math.round(26000 * scale);
+  const attempts = Math.round(26000 * scale * (sMax - sMin) / (2880 - S_MIN - 30));
   for (let k = 0; k < attempts; k++) {
-    const s = S_MIN + 30 + r() * (sMax - S_MIN - 30);
+    const s = sMin + r() * (sMax - sMin);
     const R = halfWidth(s);
     const side = r() < 0.5 ? -1 : 1;
     const v = side * (R + 1.5 + Math.pow(r(), 1.5) * (HALF_SPAN - R - 8));
@@ -109,7 +114,7 @@ export function buildVegetation(quality: Quality, sMax = 2880): Group {
     // keep the banks clear in the valley so trees don't fill the camera's frame
     if (s > 560 && Math.abs(v) < R + 8 + (s > 1700 ? 6 : 0)) continue;
     // and keep the opening shot of the spring uncluttered
-    if (s > -60 && s < 150 && Math.abs(v) < R + 26) continue;
+    if (s > -95 && s < 150 && Math.abs(v) < R + 15) continue;
     const slope = slopeAt(s, v, h);
     if (slope > 1.1) continue;
     const { x, z } = toWorld(s, v);
@@ -126,7 +131,7 @@ export function buildVegetation(quality: Quality, sMax = 2880): Group {
       place("rocks", s, v, h, size, c);
       continue;
     }
-    if (snow > 0.5 || slope > 0.85) continue;
+    if (snow > 0.5 || slope > 0.69) continue;
     // forests come in patches; meadows stay open, especially on the floodplain
     const keep = smoothstep(-0.25, 0.35, forest + (above > 25 ? 0.15 : -0.1));
     if (r() > keep) continue;
@@ -138,6 +143,19 @@ export function buildVegetation(quality: Quality, sMax = 2880): Group {
     } else {
       c.setHSL(0.18 + r() * 0.12, 0.45 + r() * 0.2, 0.42 + r() * 0.18).multiplyScalar(1.6);
       place("leafy", s, v, h, 0.7 + r() * 0.7, c);
+    }
+  }
+
+  // Bank clusters break up the waterline. Avoid the plots, rapids and sea.
+  for (let s = Math.max(0, sMin); s < Math.min(2640, sMax); s += 1.6 + r() * 6 / scale) {
+    const side = r() < 0.5 ? 1 : -1;
+    const n = 2 + Math.floor(4 * r());
+    for (let k = 0; k < n; k++) {
+      const t = s + 0.72 * k, v = side * (halfWidth(t) + r() * 2.4);
+      if (inZone(t, v, 1) || Math.abs(waterLevel(t + 1) - waterLevel(t)) > 0.25) continue;
+      const rock = k === 0 || t < 530;
+      place(rock ? "rocks" : "rush", t, v, heightAt(t,v), 0.42 + r() * 0.93,
+        c.setScalar(0.68 + 0.45 * r()));
     }
   }
 
@@ -153,6 +171,7 @@ export function buildVegetation(quality: Quality, sMax = 2880): Group {
     }
     mesh.instanceMatrix.needsUpdate = true;
     if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.userData.s = (sMin + sMax) / 2;
     mesh.computeBoundingSphere();
     group.add(mesh);
   }

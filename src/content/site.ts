@@ -22,6 +22,9 @@ export const profile = {
 };
 
 export const ui = {
+  index: { es: "Capítulos", en: "Chapters" },
+  reading: { es: "Leer sin 3D", en: "Read without 3D" },
+  river: { es: "Volver al río", en: "Back to the river" },
   portraitAlt: { es: "Retrato de Tomás Court", en: "Portrait of Tomás Court" },
   showImage: { es: "Ver imagen", en: "Show image" },
   scrollHint: { es: "Desliza para bajar el río", en: "Scroll to follow the river" },
