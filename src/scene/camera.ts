@@ -53,6 +53,7 @@ export class CameraRig {
   private intro = 1;
   private pos = new Vector3();
   private target = new Vector3();
+  private peakDir = new Vector3();
   private heroTarget = new Vector3();
   private dir = new Vector3();
   private lat = 0;
@@ -66,7 +67,7 @@ export class CameraRig {
     private pois: POI[],
   ) {
     const f = frameAt(-120);
-    this.heroTarget.set(f.x, 288, f.z);
+    this.heroTarget.set(f.x - 12, 269, f.z);
   }
 
   setPointer(x: number, y: number) {
@@ -81,7 +82,7 @@ export class CameraRig {
 
   update(targetS: number, dt: number, time: number, reducedMotion: boolean) {
     this.s += (targetS - this.s) * (reducedMotion ? 1 : damp(4.2, dt));
-    this.intro = Math.max(0, this.intro - dt / 3.2);
+    this.intro = reducedMotion ? 0 : Math.max(0, this.intro - dt / 3.2);
     this.px += (this.tx - this.px) * damp(2.5, dt);
     this.py += (this.ty - this.py) * damp(2.5, dt);
     const s = this.s;
@@ -104,7 +105,9 @@ export class CameraRig {
     }
     const w = 1 - miss;
 
-    const camS = Math.max(s - BACK, HERO_AT);
+    const coast = smoothstep(2570, 2770, s);
+    const portrait = 1 - smoothstep(0.65, 1.3, this.camera.aspect);
+    const camS = Math.max(s - BACK - coast * (s - 2690), HERO_AT);
     const f = frameAt(camS);
     const R = halfWidth(camS);
     const wantLat = wSum > 0 ? -Math.min(R * 0.45, 7) * (side / wSum) : 0;
@@ -120,10 +123,11 @@ export class CameraRig {
     this.pos.z -= f.tz * ease * 30;
     const ground = heightAt(camS, this.lat);
     if (this.pos.y < ground + 3) this.pos.y = ground + 3;
-    this.pos.y += Math.sin(time * 0.6) * 0.12;
+    if (!reducedMotion) this.pos.y += Math.sin(time * 0.6) * 0.12;
 
     // downstream view, pulled towards the point of interest
-    const ahead = s + 12;
+    // The opening turn must never aim through the camera itself.
+    const ahead = Math.max(camS + 32, s + 12);
     const fa = frameAt(ahead);
     this.target.set(fa.x, waterForCamera(ahead) + keyed(HEIGHT, s) * 0.42, fa.z);
     if (wSum > 0) this.target.lerp(this.poiMix.multiplyScalar(1 / wSum), w);
@@ -132,7 +136,10 @@ export class CameraRig {
       this.look.copy(this.target);
       this.lookReady = true;
     } else {
-      this.look.lerp(this.target, damp(5, dt));
+      // Reacquire after a long navigation jump, before the old target
+      // slips behind the boat.
+      if (this.look.distanceToSquared(this.target) > 32 ** 2) this.look.copy(this.target);
+      else this.look.lerp(this.target, damp(5, dt));
     }
     this.target.copy(this.look);
 
@@ -141,7 +148,7 @@ export class CameraRig {
     let yaw = Math.atan2(this.dir.x, this.dir.z);
     let pitch = Math.asin(clamp(this.dir.y, -1, 1));
     if (heroW > 0) {
-      const hd = this.heroTarget.clone().sub(this.pos).normalize();
+      const hd = this.peakDir.copy(this.heroTarget).sub(this.pos).normalize();
       const yawH = Math.atan2(hd.x, hd.z);
       const pitchH = Math.asin(clamp(hd.y, -1, 1));
       let delta = wrap(yaw - yawH);
@@ -149,8 +156,21 @@ export class CameraRig {
       yaw = yawH + delta * turn;
       pitch = lerp(pitchH, pitch, turn);
     }
-    yaw -= this.px * 0.06;
-    pitch += this.py * 0.04;
+    // Keep the lamp above the contact card, clear of the progress rail.
+    const beacon = this.pois.find(p => p.s === S.mouth);
+    if (coast && beacon) {
+      const delta = this.peakDir.copy(beacon.pos).sub(this.pos);
+      const half = Math.tan(this.camera.fov * Math.PI / 360);
+      const offset = Math.atan(half * this.camera.aspect * lerp(0.64, 0.29, portrait));
+      const bearing = Math.atan2(delta.x, delta.z) + offset;
+      yaw += wrap(bearing - yaw) * coast;
+      const lampPitch = Math.atan2(delta.y, Math.hypot(delta.x, delta.z) * Math.cos(offset));
+      pitch = lerp(pitch, lampPitch - Math.atan(half * lerp(0.51, 0.64, portrait)), coast);
+    }
+    if (!reducedMotion) {
+      yaw -= this.px * 0.046;
+      pitch += this.py * 0.028;
+    }
     this.dir.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
     this.camera.position.copy(this.pos);
     this.target.copy(this.pos).add(this.dir);

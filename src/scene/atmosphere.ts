@@ -29,7 +29,7 @@ interface Key {
 }
 
 const KEYS: Key[] = [
-  { s: -100, elev: 6, az: 38, zenith: "#2a3a6a", horizon: "#f6a77e", ground: "#3a3245", fog: "#c99d92", fogNear: 80, fogFar: 1000, sun: "#ffb47c", sunI: 2.6, hemiSky: "#9aa8d0", hemiGround: "#8a6a58", hemiI: 1.45, deep: "#1d3a4f", shallow: "#406f7f", stars: 0.12, night: 0.1, exposure: 0.95 },
+  { s: -100, elev: 6, az: -11, zenith: "#435886", horizon: "#ffc293", ground: "#3a3245", fog: "#c99d92", fogNear: 80, fogFar: 1000, sun: "#ffb47c", sunI: 2.6, hemiSky: "#9aa8d0", hemiGround: "#8a6a58", hemiI: 1.83, deep: "#164957", shallow: "#589e9e", stars: 0.12, night: 0.1, exposure: 0.95 },
   { s: 160, elev: 15, az: 40, zenith: "#30528f", horizon: "#f2c4a0", ground: "#454556", fog: "#d2b3a2", fogNear: 80, fogFar: 1000, sun: "#ffc890", sunI: 2.9, hemiSky: "#a6b8da", hemiGround: "#7c6a5a", hemiI: 1.4, deep: "#1c4356", shallow: "#47808a", stars: 0, night: 0, exposure: 0.98 },
   { s: 520, elev: 22, az: 45, zenith: "#3c6cb4", horizon: "#e6d6c6", ground: "#50564a", fog: "#c9d0d2", fogNear: 90, fogFar: 1050, sun: "#ffe6c8", sunI: 3.0, hemiSky: "#a9c4e6", hemiGround: "#6e624c", hemiI: 1.25, deep: "#1f4855", shallow: "#58887f", stars: 0, night: 0, exposure: 1.0 },
   { s: 1150, elev: 44, az: 105, zenith: "#2e6ec4", horizon: "#cfe2ef", ground: "#5f6a55", fog: "#bfd4e0", fogNear: 100, fogFar: 1150, sun: "#fff4e4", sunI: 3.2, hemiSky: "#b6d2f0", hemiGround: "#6d6a50", hemiI: 1.22, deep: "#1c4a57", shallow: "#4f8c86", stars: 0, night: 0, exposure: 1.0 },

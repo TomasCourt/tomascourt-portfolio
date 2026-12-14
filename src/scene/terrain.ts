@@ -2,9 +2,8 @@
 
 import {
   BufferGeometry,
+  BufferAttribute,
   Color,
-  Float32BufferAttribute,
-  Group,
   Mesh,
   MeshStandardMaterial,
 } from "three";
@@ -43,13 +42,13 @@ function lateralColumns(quality: Quality): number[] {
 const C = {
   sand: new Color("#c8b48c"),
   mud: new Color("#6d5c48"),
-  grass: new Color("#6c8d3c"),
-  lush: new Color("#4f7a2c"),
+  grass: new Color("#84975c"),
+  lush: new Color("#577d52"),
   dry: new Color("#a39a5a"),
   forest: new Color("#3d5a29"),
   rock: new Color("#7c7068"),
-  andes: new Color("#8a6656"),
-  darkRock: new Color("#4d4643"),
+  andes: new Color("#997766"),
+  darkRock: new Color("#534d57"),
   snow: new Color("#eef2f7"),
 };
 
@@ -83,8 +82,8 @@ function groundColor(s: number, x: number, z: number, h: number, slope: number, 
   if (s > 2600 && h < 3.5 && h > -3) out.lerp(C.sand, smoothstep(2600, 2760, s) * (1 - smoothstep(1.5, 3.5, h)));
 
   // snow on the high peaks, not on cliffs
-  const snowLine = 345 + n * 40;
-  const snow = smoothstep(snowLine, snowLine + 45, h) * (1 - smoothstep(0.6, 0.85, slope));
+  const snowLine = 322 + n * 34 + n2 * 18;
+  const snow = smoothstep(snowLine, snowLine + 31, h) * (1 - smoothstep(0.52, 0.86, slope));
   out.lerp(C.snow, snow);
 
   // subtle value noise so faces do not look flat-painted
@@ -93,9 +92,8 @@ function groundColor(s: number, x: number, z: number, h: number, slope: number, 
   return out;
 }
 
-export function buildTerrain(material: MeshStandardMaterial, quality: Quality): Group {
-  const group = new Group();
-  group.name = "terrain";
+export function terrainJobs(material: MeshStandardMaterial, quality: Quality) {
+  const jobs: { s: number; build: () => Mesh }[] = [];
   const cols = lateralColumns(quality);
   const nc = cols.length;
   const stepS = quality === "low" ? 3.6 : 2.4;
@@ -105,6 +103,12 @@ export function buildTerrain(material: MeshStandardMaterial, quality: Quality): 
   // Heights for one extra row on each side of a chunk so slope works across seams.
   for (let r0 = 0; r0 < rowsTotal - 1; r0 += rowsPerChunk) {
     const r1 = Math.min(rowsTotal - 1, r0 + rowsPerChunk);
+    const s = S_MIN + (r0 + r1) * stepS / 2;
+    jobs.push({ s, build: () => chunk(r0, r1, s) });
+  }
+  return jobs;
+
+  function chunk(r0: number, r1: number, center: number) {
     const nr = r1 - r0 + 1;
     const pos = new Float32Array(nr * nc * 3);
     const col = new Float32Array(nr * nc * 3);
@@ -140,6 +144,9 @@ export function buildTerrain(material: MeshStandardMaterial, quality: Quality): 
         const grad = Math.sqrt(dv * dv + ds * ds);
         const slope = 1 - 1 / Math.sqrt(1 + grad * grad);
         groundColor(s, x, z, h, lerp(slope, slope * 1.15, 0.5), tmp);
+        // Bake soft occlusion into concave sections, including chunk borders.
+        const basin = (hs[(rr + 2) * nc + c] + hs[rr * nc + c] - 2 * h) / stepS;
+        tmp.multiplyScalar(1 - 0.19 * smoothstep(0, 0.75, basin));
         col[idx] = tmp.r;
         col[idx + 1] = tmp.g;
         col[idx + 2] = tmp.b;
@@ -158,16 +165,16 @@ export function buildTerrain(material: MeshStandardMaterial, quality: Quality): 
       }
     }
     const geo = new BufferGeometry();
-    geo.setAttribute("position", new Float32BufferAttribute(pos, 3));
-    geo.setAttribute("color", new Float32BufferAttribute(col, 3));
+    geo.setAttribute("position", new BufferAttribute(pos, 3));
+    geo.setAttribute("color", new BufferAttribute(col, 3));
     geo.setIndex(index);
     geo.computeVertexNormals();
     geo.computeBoundingSphere();
     const mesh = new Mesh(geo, material);
     mesh.matrixAutoUpdate = false;
-    group.add(mesh);
+    mesh.userData.s = center;
+    return mesh;
   }
-  return group;
 }
 
 export function createTerrainMaterial() {
