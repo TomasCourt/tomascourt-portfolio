@@ -12,7 +12,7 @@ import {
   SRGBColorSpace,
   Vector2,
   WebGLRenderer,
-  Group, Mesh, Texture, Material, WebGLRenderTarget, HalfFloatType,
+  Group, Mesh, Texture, Material, WebGLRenderTarget, HalfFloatType, BufferGeometry, BufferAttribute,
 } from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
@@ -25,7 +25,7 @@ import { Landmarks, registerZones, type PickType, type SceneData } from "./landm
 import { Particles } from "./particles";
 import { createSky, updateSky } from "./sky";
 import { terrainJobs, createTerrainMaterial, type Quality } from "./terrain";
-import { S_MIN } from "./river";
+import { S_MIN, terrainZones } from "./river";
 import { fontsReady } from "./textures";
 import { buildVegetation } from "./vegetation";
 import { buildRiver, buildSea, createWaterMaterial, updateWaterMaterial, WaterLights } from "./water";
@@ -85,7 +85,51 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const ground = new Group();
   scene.add(ground);
   const terrainMaterial = createTerrainMaterial();
-  const queue: { s: number; build: () => Mesh | Group }[] = terrainJobs(terrainMaterial, quality);
+  const terrain = terrainJobs(terrainMaterial, quality);
+  const queue: { s: number; build: () => Mesh | Group }[] = [...terrain];
+  let worker: Worker | undefined;
+  let workerTimeout = 0;
+  const pending = new Set<number>();
+  const stopWorker = () => {
+    clearTimeout(workerTimeout);
+    worker?.terminate();
+    worker = undefined;
+    pending.clear();
+  };
+  const startWorker = () => {
+    if (typeof Worker === "undefined") return;
+    const centers = queue.filter(j => terrain.some(t => t === j)).map(j => j.s).reverse();
+    // A failed worker leaves every unfinished job available for local execution.
+    if (!centers.length) return;
+    try {
+      worker = new Worker(new URL("./terrain.worker.ts", import.meta.url), { type: "module" });
+      centers.forEach(s => pending.add(s));
+      worker.onerror = stopWorker;
+      worker.onmessage = ({ data }) => {
+        if (!data) return stopWorker();
+        const { s, arrays } = data;
+        if (!pending.delete(s)) return;
+        const index = queue.findIndex(j => j.s === s);
+        if (index < 0) return;
+        const g = new BufferGeometry();
+        for (const [i, name] of ["position", "color", "normal"].entries()) {
+          g.setAttribute(name, new BufferAttribute(arrays[i], 3));
+        }
+        g.setIndex(new BufferAttribute(arrays[3], 1));
+        g.computeBoundingSphere();
+        const mesh = new Mesh(g, terrainMaterial);
+        mesh.matrixAutoUpdate = false;
+        mesh.userData.s = s;
+        queue.splice(index, 1);
+        ground.add(mesh);
+        invalid = true;
+      };
+      workerTimeout = window.setTimeout(stopWorker, 5000);
+      worker.postMessage({ centers, quality, zones: terrainZones() });
+    } catch {
+      stopWorker();
+    }
+  };
   for (let start = S_MIN + 30; start < 2880; start += 420) {
     const end = Math.min(2880, start + 420);
     queue.push({ s: (start + end) / 2, build: () => buildVegetation(quality, start, end) });
@@ -93,12 +137,15 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   function prepare(s: number, initial = false) {
     queue.sort((a, b) => Math.abs(b.s - s) - Math.abs(a.s - s));
     const until = performance.now() + 4;
-    while (queue.length) {
-      const job = queue[queue.length - 1];
+    for (let i = queue.length - 1; i >= 0; i--) {
+      const job = queue[i];
       const distance = Math.abs(job.s - s);
       if (initial && distance > 620) break;
       if (!initial && distance > 540 && performance.now() >= until) break;
-      ground.add(queue.pop()!.build());
+      if (pending.has(job.s) && distance > 540) continue;
+      pending.delete(job.s);
+      queue.splice(i, 1);
+      ground.add(job.build());
     }
   }
   progress(0.1);
@@ -220,6 +267,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const buffer = new Vector2();
   const invalidate = () => { invalid = true; };
   window.addEventListener("resize", invalidate);
+  let watching = false;
   const frame = (now: number) => {
     raf = requestAnimationFrame(frame);
     if (lost) return;
@@ -228,20 +276,30 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     previous = target;
     const elapsed = now - last;
     const active = now - changed < 850 || Math.abs(target - rig.s) > 0.12 || (!reduced && time < 3.3);
-    if (player?.open) { landmarks.pauseAll(); last = now; return; }
-    if (!invalid && !queue.length && !active && (reduced || elapsed < 1000 / 24 - 1)) return;
+    if (player?.open) {
+      if (!watching) landmarks.pauseAll();
+      watching = true;
+      last = now;
+      return;
+    }
+    if (watching) { watching = false; invalid = true; }
+    if (!invalid && !queue.length) {
+      if (reduced && !hoverDirty && Math.abs(target - rig.s) < 0.01) return;
+      if (!active && elapsed < 1000 / 24 - 1) return;
+    }
     invalid = false;
-    if (moving !== active && now - lastResize > 1000) {
+    if (!reduced && moving !== active && now - lastResize > 1000) {
       moving = active;
       if (Math.abs(dpr - limit(active)) > 0.08) resize();
       lastResize = now;
     }
-    const dt = Math.min(0.075, elapsed / 1000);
+    const dt = Math.max(0, Math.min(0.075, elapsed / 1000));
     last = now;
     if (!reduced) time += dt;
     renderer.info.reset();
     rig.update(target, dt, time, reduced);
-    if (queue.length) prepare(rig.s);
+    if (ready && queue.length) prepare(rig.s);
+    // Fog hides the boundaries of these coarse visibility bands.
     for (const chunk of ground.children) {
       const center = chunk.userData.s ?? chunk.children[0]?.userData.s;
       chunk.visible = center == null || Math.abs(center - rig.s) < 1480;
@@ -284,6 +342,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     if (!ready) {
       ready = true;
       performance.mark("river:first-frame");
+      startWorker();
       progress(1);
     }
     // Ignore idle throttling, loading and time spent in background tabs.
@@ -344,6 +403,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       window.removeEventListener("resize", invalidate);
       canvas.removeEventListener("webglcontextlost", onLoss);
       canvas.removeEventListener("webglcontextrestored", onRestore);
+      stopWorker();
       landmarks.dispose();
       const materials = new Set<Material>();
       const textures = new Set<Texture>();

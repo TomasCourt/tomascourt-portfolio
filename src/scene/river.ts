@@ -152,6 +152,7 @@ export interface Zone {
   top?: number;
 }
 const zones: Zone[] = [];
+export const terrainZones = () => zones.slice();
 export function addZone(z: Zone) {
   zones.push(z);
 }

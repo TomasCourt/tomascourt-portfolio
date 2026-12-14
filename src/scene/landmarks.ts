@@ -545,7 +545,7 @@ export class Landmarks {
     for (let k = 0; k < count; k++) {
       s0[k] = from + r() * (to - from);
       frac[k] = (r() * 2 - 1) * 0.85;
-      glows[k] = this.glow.add(new Vector3(), WARM, 1.6, 1.3);
+      glows[k] = this.glow.add(new Vector3(0, -1000, 0), WARM, 1.6, 1.3);
     }
     this.group.add(mesh);
     this.drifters = { mesh, s0, frac, glows, from, to };
@@ -788,7 +788,7 @@ export class Landmarks {
       l.sprite.visible = o > 0.01;
     }
 
-    if (this.drifters) this.drifters.mesh.visible = position > 1330 && position < 3200;
+    if (this.drifters) this.drifters.mesh.visible = position > 1330;
     if (this.drifters?.mesh.visible) {
       const { mesh, s0, frac, glows, from, to } = this.drifters;
       const span = to - from;
@@ -864,7 +864,8 @@ export class Landmarks {
       );
     }
     sc.video.play().catch(() => {
-      sc.denied = !sc.video?.paused || sc.playing;
+      if (!sc.playing) return;
+      sc.denied = true;
       sc.playing = false;
     });
   }

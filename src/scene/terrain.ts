@@ -2,8 +2,8 @@
 
 import {
   BufferGeometry,
+  BufferAttribute,
   Color,
-  Float32BufferAttribute,
   Mesh,
   MeshStandardMaterial,
 } from "three";
@@ -165,8 +165,8 @@ export function terrainJobs(material: MeshStandardMaterial, quality: Quality) {
       }
     }
     const geo = new BufferGeometry();
-    geo.setAttribute("position", new Float32BufferAttribute(pos, 3));
-    geo.setAttribute("color", new Float32BufferAttribute(col, 3));
+    geo.setAttribute("position", new BufferAttribute(pos, 3));
+    geo.setAttribute("color", new BufferAttribute(col, 3));
     geo.setIndex(index);
     geo.computeVertexNormals();
     geo.computeBoundingSphere();

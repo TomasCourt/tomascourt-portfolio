@@ -126,7 +126,8 @@ export class CameraRig {
     if (!reducedMotion) this.pos.y += Math.sin(time * 0.6) * 0.12;
 
     // downstream view, pulled towards the point of interest
-    const ahead = s + 12;
+    // The opening turn must never aim through the camera itself.
+    const ahead = Math.max(camS + 32, s + 12);
     const fa = frameAt(ahead);
     this.target.set(fa.x, waterForCamera(ahead) + keyed(HEIGHT, s) * 0.42, fa.z);
     if (wSum > 0) this.target.lerp(this.poiMix.multiplyScalar(1 / wSum), w);
@@ -135,7 +136,10 @@ export class CameraRig {
       this.look.copy(this.target);
       this.lookReady = true;
     } else {
-      this.look.lerp(this.target, damp(5, dt));
+      // Reacquire after a long navigation jump, before the old target
+      // slips behind the boat.
+      if (this.look.distanceToSquared(this.target) > 32 ** 2) this.look.copy(this.target);
+      else this.look.lerp(this.target, damp(5, dt));
     }
     this.target.copy(this.look);
 

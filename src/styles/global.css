@@ -1286,6 +1286,7 @@ body { background: linear-gradient(163deg, #293855, #ad7c72 46%, #24495b 75%, #1
 .loader .loader__bar { width: 112px; }
 .hero__lede, .hero__eyebrow { text-wrap: balance; text-shadow: 0 1px 5px #101725, 0 0 20px #141a2b; }
 .card h2, .card h3, .scroll-hint { text-wrap: balance; }
+.topbar__actions { align-items: center; }
 .chapters { position: relative; }
 .chapters summary {
   display: grid; place-items: center; list-style: none; cursor: pointer; width: 38px; height: 38px;
@@ -1309,7 +1310,7 @@ body { background: linear-gradient(163deg, #293855, #ad7c72 46%, #24495b 75%, #1
 .reading .card, .reading .hero { width: min(100%, 760px); backdrop-filter: none; }
 .reading .end__stage { display: contents; }
 .reading .hero__name { font-size: clamp(56px, 8vw, 96px); }
-@media (max-width: 1090px) {
+@media (max-width: 1160px) {
   .nav { display: none; }
   .topbar__actions { margin-left: auto; }
 }
