@@ -8,6 +8,7 @@
     "build": "astro build",
     "preview": "astro preview",
     "check": "astro check",
+    "test:river": "node scripts/river-check.mjs",
     "astro": "astro"
   },
   "dependencies": {

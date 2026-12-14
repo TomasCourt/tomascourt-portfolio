@@ -5,17 +5,15 @@ import {
   BufferAttribute,
   BufferGeometry,
   Color,
-  ConeGeometry,
-  CylinderGeometry,
-  DodecahedronGeometry,
+  DoubleSide, Vector3, type Texture,
   Group,
   IcosahedronGeometry,
   InstancedMesh,
-  Matrix4,
+  InstancedBufferAttribute,
   MeshStandardMaterial,
-  Object3D,
+  Object3D, MeshBasicMaterial, CircleGeometry,
 } from "three";
-import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
+import { treePack, sprays } from "./treePack";
 import { fbm, rng, smoothstep } from "./math";
 import { halfWidth, HALF_SPAN, heightAt, inZone, S_MIN, toWorld, waterLevel } from "./river";
 import type { Quality } from "./terrain";
@@ -35,45 +33,53 @@ export function paint(geo: BufferGeometry, hex: string) {
   return g;
 }
 
-export function pineGeometry() {
-  return mergeGeometries([
-    paint(new CylinderGeometry(0.25, 0.4, 3.4, 5).translate(0, 1.1, 0), "#5a3f2b"),
-    paint(new ConeGeometry(2.55, 3.5, 7).rotateZ(0.08).translate(0, 3.7, 0), "#355b52"),
-    paint(new ConeGeometry(2.05, 3.7, 6).rotateY(0.54).translate(0.14, 5.3, 0), "#487362"),
-    paint(new ConeGeometry(1.36, 3.9, 5).rotateZ(-0.07).translate(0, 7.1, 0), "#64896a"),
-  ])!;
-}
+type Key = keyof typeof treePack | "shade";
 
-export function broadleafGeometry() {
-  return mergeGeometries([
-    paint(new CylinderGeometry(0.22, 0.34, 2.6, 5).translate(0, 1.3, 0), "#5f4430"),
-    paint(new IcosahedronGeometry(2.4, 0).scale(1, 0.85, 1).translate(0, 4.1, 0), "#658751"),
-    paint(new IcosahedronGeometry(1.6, 0).translate(1.1, 4.9, 0.4), "#8b9f59"),
-  ])!;
+// Blender exports indexed, millimetre-quantized meshes. Keep the packed data
+// immutable so a river section can release its own GPU resources independently.
+function specimen(key: keyof typeof treePack, detailed = false) {
+  const encoded = treePack[key][detailed ? 1 : 0];
+  const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+  const src = new DataView(bytes.buffer);
+  const count = src.getUint16(0,true);
+  const pos = new Float32Array(count*3), tint = new Float32Array(count*3);
+  const color = new Color();
+  let offset = 2;
+  for (let i=0;i<count;i++,offset+=9) {
+    for (let j=0;j<3;j++) pos[3*i+j] = src.getInt16(offset+2*j,true)*.001;
+    color.setRGB(bytes[offset+6]/255,bytes[offset+7]/255,bytes[offset+8]/255)
+      .convertSRGBToLinear().toArray(tint,i*3);
+  }
+  const indices = new Uint16Array((src.byteLength-offset)/2);
+  for (let i=0;i<indices.length;i++) indices[i] = src.getUint16(offset+2*i,true);
+  const geo = new BufferGeometry();
+  geo.setAttribute("position",new BufferAttribute(pos,3));
+  geo.setAttribute("color",new BufferAttribute(tint,3));
+  geo.setIndex(new BufferAttribute(indices,1));
+  geo.computeVertexNormals();
+  return geo;
 }
 
 export function rockGeometry() {
-  return paint(new DodecahedronGeometry(1, 0).scale(1.2, 0.75, 1), "#8a817a");
+  return specimen("rocks",true);
+}
+export type Grove = { key: Key; poses: Float32Array; colors: Float32Array }[];
+export const breeze = { value: 0 };
+
+function shape(key: Key, far = false): BufferGeometry {
+  if (key === "shade") return new CircleGeometry(1,12).rotateX(-Math.PI/2);
+  if (!far) return specimen(key);
+  if (key === "rocks") return paint(new IcosahedronGeometry(1,0), "#89817e");
+  const h = key === "poplar" ? 12 : key === "leafy" || key === "peumo" ? 6 : 9;
+  const w = key === "poplar" ? 1.6 : 2.6;
+  const y = key === "araucaria" ? 7.5 : h*.55;
+  return paint(new IcosahedronGeometry(1,0).scale(w,h-y,w).translate(0,y,0),
+    key==="poplar" ? "#879949" : "#456950");
 }
 
-type Key = "pines" | "leafy" | "rocks" | "rush";
-function rushGeometry() {
-  return mergeGeometries(Array.from({ length: 5 }, (_, i) =>
-    paint(new ConeGeometry(0.12, 1.5 + i * 0.14, 3)
-      .translate(0, 0.79, 0).rotateZ(0.12 + 0.13 * i).rotateY(2.4 * i), "#a4b65d")))!;
-}
-
-export function buildVegetation(quality: Quality, sMin: number, sMax: number): Group {
-  const group = new Group();
-  group.name = "vegetation";
+export function scatter(quality: Quality, sMin: number, sMax: number): Grove {
   const scale = quality === "low" ? 0.4 : 1;
-  const material = new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95 });
-  const geos: Record<Key, BufferGeometry> = { pines: pineGeometry(), leafy: broadleafGeometry(), rocks: rockGeometry(), rush: rushGeometry() };
-  const caps: Record<Key, number> = { pines: Math.round(3200 * scale), leafy: Math.round(1900 * scale), rocks: Math.round(1100 * scale), rush: 500 };
-  const counts: Record<Key, number> = { pines: 0, leafy: 0, rocks: 0, rush: 0 };
-  const CHUNK = 420;
-  const buckets = new Map<string, { key: Key; mats: number[]; cols: number[] }>();
-
+  const buckets = new Map<Key, { key: Key; mats: number[]; cols: number[] }>();
   const r = rng(4242 + Math.floor(sMin));
   const o = new Object3D();
   const c = new Color();
@@ -85,19 +91,31 @@ export function buildVegetation(quality: Quality, sMin: number, sMax: number): G
   };
 
   const place = (key: Key, s: number, v: number, h: number, size: number, tint: Color) => {
-    if (counts[key] >= caps[key]) return;
     const { x, z } = toWorld(s, v);
     o.position.set(x, h - (key === "rocks" ? 0.44 : 0.65) * size, z);
     if (key === "rocks") o.rotation.set(r() * 0.6, r() * Math.PI * 2, r() * 0.6);
     else o.rotation.set(0, r() * Math.PI * 2, 0);
     o.scale.set(size * (0.79 + 0.48 * r()), size * (0.8 + 0.54 * r()), size);
     o.updateMatrix();
-    const id = `${key}:${Math.floor((s - S_MIN) / CHUNK)}`;
+    const id = key;
     let b = buckets.get(id);
     if (!b) buckets.set(id, (b = { key, mats: [], cols: [] }));
     for (let i = 0; i < 16; i++) b.mats.push(o.matrix.elements[i]);
-    b.cols.push(tint.r, tint.g, tint.b);
-    counts[key]++;
+    // Preserve bark and foliage palettes. Apply only a mild per-plant tint.
+    if (key==="poplar") tint.multiplyScalar(.56);
+    const weight = key === "rocks" ? .54 : key==="poplar" ? .52 : .27;
+    b.cols.push(1+(tint.r-1)*weight, 1+(tint.g-1)*weight, 1+(tint.b-1)*weight);
+    if (key !== "grass" && key !== "rush" && key !== "log" && Math.abs(v) < 78 && h - waterLevel(s) < 6) {
+      const k = key === "rocks" || key === "shrub" ? 1.1 : 2.65;
+      let shade = buckets.get("shade");
+      if (!shade) buckets.set("shade", shade = {key:"shade",mats:[],cols:[]});
+      o.position.y = h + 0.08;
+      o.rotation.set(0,0,0);
+      o.scale.set(k*size,1,k*size*0.8);
+      o.updateMatrix();
+      shade.mats.push(...o.matrix.elements);
+      shade.cols.push(1,1,1);
+    }
   };
 
   const attempts = Math.round(26000 * scale * (sMax - sMin) / (2880 - S_MIN - 30));
@@ -139,10 +157,10 @@ export function buildVegetation(quality: Quality, sMin: number, sMax: number): G
     const usePine = andes > 0.4 || above > 35 ? r() < 0.82 : r() < 0.35;
     if (usePine) {
       c.setHSL(0.3 + r() * 0.06, 0.35 + r() * 0.2, 0.45 + r() * 0.2).multiplyScalar(1.6);
-      place("pines", s, v, h, 0.75 + r() * 0.75, c);
+      place(andes > 0.62 && r() < 0.28 ? "araucaria" : "pines", s, v, h, 0.75 + r() * 0.75, c);
     } else {
       c.setHSL(0.18 + r() * 0.12, 0.45 + r() * 0.2, 0.42 + r() * 0.18).multiplyScalar(1.6);
-      place("leafy", s, v, h, 0.7 + r() * 0.7, c);
+      place(above < 4 && s < 1650 ? "poplar" : r() < 0.5 ? "peumo" : "leafy", s, v, h, 0.7 + r() * 0.7, c);
     }
   }
 
@@ -159,21 +177,203 @@ export function buildVegetation(quality: Quality, sMin: number, sMax: number): G
     }
   }
 
-  const m = new Matrix4();
-  for (const b of buckets.values()) {
-    const n = b.cols.length / 3;
-    const mesh = new InstancedMesh(geos[b.key], material, n);
-    for (let i = 0; i < n; i++) {
-      m.fromArray(b.mats, i * 16);
-      mesh.setMatrixAt(i, m);
-      c.setRGB(b.cols[i * 3], b.cols[i * 3 + 1], b.cols[i * 3 + 2]);
-      mesh.setColorAt(i, c);
+  for (let s = Math.max(sMin, -90); s < Math.min(2670,sMax); s += (2 + 6*r()) / scale) {
+    const side = r() < 0.5 ? -1 : 1;
+    for (let k = 0; k < 5; k++) {
+      const d = s + r()*4, v = side*(halfWidth(d) + 3 + 8*r());
+      if (inZone(d,v,1)) continue;
+      const h = heightAt(d,v);
+      if (h - waterLevel(d) > 5 || slopeAt(d,v,h) > 0.44) continue;
+      place(k ? "grass" : r() < 0.13 ? "log" : "shrub",d,v,h,0.68+r()*0.91,c.setScalar(0.75+r()*0.55));
     }
-    mesh.instanceMatrix.needsUpdate = true;
-    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
-    mesh.userData.s = (sMin + sMax) / 2;
+  }
+  // Low groundcover grows in drifts, denser in pockets next to the water.
+  for (let s=Math.max(8,sMin);s<Math.min(2580,sMax);s+=(4+r()*5)/scale) {
+    const side=r()<.5?-1:1;
+    for (let j=0;j<8;j++) {
+      const d=s+r()*5, v=side*(halfWidth(d)+.72+r()*3.4);
+      const h=heightAt(d,v);
+      if (inZone(d,v,.5) || slopeAt(d,v,h)>.73 || h<waterLevel(d)) continue;
+      place(j<2?"rocks":j===2?"shrub":"grass",d,v,h,.36+.76*r(),c.setScalar(.72+.35*r()));
+    }
+  }
+  return [...buckets.values()].map(b => ({ key:b.key, poses:new Float32Array(b.mats), colors:new Float32Array(b.cols) }));
+}
+
+export function makeGrove(data: Grove, center: number) {
+  const group = new Group();
+  group.name = "vegetation";
+  group.userData.s = center;
+  const solid = new MeshStandardMaterial({vertexColors:true, flatShading:true, roughness:0.95});
+  const moving = solid.clone();
+  moving.flatShading = false;
+  const blades = moving.clone();
+  blades.side = DoubleSide;
+  moving.onBeforeCompile = shader => {
+    shader.uniforms.uWind = breeze;
+    shader.vertexShader = "uniform float uWind;\n" + shader.vertexShader.replace("#include <begin_vertex>",
+      `#include <begin_vertex>
+       float phase = instanceMatrix[3].x * 0.14 + instanceMatrix[3].z * 0.06;
+       float gust = sin(phase + uWind * 1.7) - sin(phase);
+       transformed.x += gust * max(0.0,position.y - 0.7) * 0.017;
+       transformed.z += gust * min(1.0, max(0.0,position.y - 0.66)) * 0.054;`);
+  };
+  blades.onBeforeCompile = moving.onBeforeCompile;
+  for (const {key,poses,colors} of data) {
+    const small = ["shade","grass","rush","shrub","log"].includes(key);
+    const mat = key === "shade" ? new MeshBasicMaterial({color:0x18211b, transparent:true, opacity:0.21,
+      depthWrite:false, polygonOffset:true, polygonOffsetFactor:-1, polygonOffsetUnits:-1}) :
+      key === "rocks" || key === "log" ? solid : key === "grass" || key === "rush" ? blades : moving;
+    const mesh = new InstancedMesh(shape(key),mat,poses.length/16);
+    mesh.instanceMatrix.array.set(poses);
+    mesh.instanceColor = new InstancedBufferAttribute(colors,3);
+    mesh.name = key;
+    mesh.userData.small = small;
+    mesh.userData.near = mesh.geometry;
+    mesh.userData.s = center;
     mesh.computeBoundingSphere();
     group.add(mesh);
+    if (key !== "shade") mesh.userData.source = {poses,colors};
   }
   return group;
+}
+
+// Each fan grows out of a Blender branch, in two angled planes on open crowns.
+// Alpha testing writes depth and keeps overlapping leaves order independent.
+function leafFans(key: string) {
+  const geo = new BufferGeometry();
+  const pine = key==="pines" || key==="araucaria";
+  const u = pine || key==="poplar" ? 0 : .5;
+  const v = pine || key==="leafy" ? .5 : 0;
+  const positions:number[]=[], uv:number[]=[], index:number[]=[];
+  const cluster = sprays[key];
+  for (let i=0; i<cluster.length; i++) {
+    const [x,y,z,angle,w,d,h] = cluster[i];
+    if (!pine && w>.85) continue;
+    const a=angle + Math.sin(i*17.27)*.75;
+    const width=Math.max(w*.85,d*1.36);
+    const height=Math.max(.43,h*1.78);
+    const lean=key==="pines" ? w*1.42 : w*.82;
+    const start = positions.length/3;
+    for (const [side,t] of [[-1,0],[1,0],[1,1],[-1,1]]) {
+      const radial=(t-.14)*lean;
+      positions.push(x+radial*Math.cos(a)+side*width*Math.sin(a),
+        y+(t-.38)*height+(key==="pines"?-.37:0)*radial,
+        z-radial*Math.sin(a)+side*width*Math.cos(a));
+      uv.push(u+.25+side*.244,v+.006+t*.488);
+    }
+    index.push(start,start+1,start+2,start,start+2,start+3);
+  }
+  geo.setAttribute("position",new BufferAttribute(new Float32Array(positions),3));
+  geo.setAttribute("uv",new BufferAttribute(new Float32Array(uv),2));
+  geo.setIndex(index);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+export type ForestMaps = { leaves?: Texture; ground?: Texture };
+
+function detailSurface(m: InstancedMesh, near: InstancedMesh, maps: ForestMaps) {
+  if (sprays[m.name] && maps.leaves && !near.children.length) {
+    const mat = new MeshStandardMaterial({
+      map:maps.leaves,side:DoubleSide,alphaTest:.43,roughness:.94,alphaToCoverage:true,
+      emissive:0x172111,emissiveIntensity:.46
+    });
+    mat.onBeforeCompile=(m.material as MeshStandardMaterial).onBeforeCompile;
+    const fans = new InstancedMesh(leafFans(m.name),mat,0);
+    fans.name="leaves";
+    fans.boundingSphere=near.boundingSphere;
+    fans.instanceMatrix=near.instanceMatrix;
+    fans.instanceColor=near.instanceColor;
+    near.add(fans);
+  }
+  if (m.name==="rocks" && maps.ground && near.material===m.material) {
+    const rock=(m.material as MeshStandardMaterial).clone();
+    rock.flatShading=false;
+    rock.onBeforeCompile = shader => {
+      shader.uniforms.uStone={value:maps.ground};
+      shader.vertexShader="varying vec3 vGranite;\n"+shader.vertexShader.replace("#include <begin_vertex>",
+        `#include <begin_vertex>
+         vGranite=(instanceMatrix*vec4(position,1.)).xyz;`);
+      shader.fragmentShader="uniform sampler2D uStone; varying vec3 vGranite;\n"+shader.fragmentShader.replace("#include <color_fragment>",
+        `#include <color_fragment>
+         vec2 axis=vec2(vGranite.x+.5*vGranite.z,vGranite.z+1.33*vGranite.y)*.18;
+         vec2 uvRock=.512+abs(fract(axis*.5)*2.-1.)*.476;
+         vec3 mineral=textureGrad(uStone,uvRock,dFdx(axis)*.476,dFdy(axis)*.476).rgb;
+         diffuseColor.rgb*=.42+mineral*2.28;`);
+    };
+    near.material=rock;
+  }
+}
+
+// Only repartition when the camera has moved appreciably. The broad bounding
+// sphere covers both levels, including reverse travel and direct chapter jumps.
+function splitNear(g: Group, m: InstancedMesh, eye: Vector3, tier: number, maps: ForestMaps) {
+  const meta = m.userData;
+  const {poses,colors} = meta.source as Grove[number];
+  const total = poses.length/16;
+  const range = [48,66,95,115][tier] * (meta.small ? .63 : m.name==="rocks" ? .78 : 1);
+  let near: InstancedMesh | undefined = meta.detail;
+  let midCount=0, nearCount=0;
+  for (let i=0;i<total;i++) {
+    const j=i*16;
+    const dist2=(poses[j+12]-eye.x)**2+(poses[j+13]-eye.y)**2+(poses[j+14]-eye.z)**2;
+    const close = dist2 < range*range;
+    if (close && !near) {
+      near = new InstancedMesh(specimen(m.name as keyof typeof treePack,true),m.material,total);
+      near.instanceColor = new InstancedBufferAttribute(new Float32Array(colors.length),3);
+      near.userData.isDetail = true;
+      near.userData.s = meta.s;
+      near.name = m.name+"-close";
+      near.boundingSphere = m.boundingSphere!.clone();
+      near.boundingSphere.radius += 5;
+      meta.detail = near;
+      g.add(near);
+    }
+    const dest = close ? near! : m;
+    const slot = close ? nearCount++ : midCount++;
+    const matrices = dest.instanceMatrix.array;
+    for (let k=0;k<16;k++) matrices[slot*16+k] = poses[j+k];
+    const tints=dest.instanceColor!.array;
+    for (let k=0;k<3;k++) tints[slot*3+k]=colors[i*3+k];
+  }
+  m.count=midCount;
+  m.instanceMatrix.needsUpdate = m.instanceColor!.needsUpdate = true;
+  if (near) {
+    if (nearCount) detailSurface(m,near,maps);
+    near.count=nearCount;
+    if (near.children.length) (near.children[0] as InstancedMesh).count=nearCount;
+    near.visible=nearCount>0;
+    near.castShadow=tier>=2;
+    near.instanceMatrix.needsUpdate = near.instanceColor!.needsUpdate = true;
+  }
+}
+
+export function groveDetail(g: Group, s: number, tier: number, eye?: Vector3, maps: ForestMaps = {}) {
+  const distance = Math.abs(s - g.userData.s);
+  const last: Vector3 | undefined = g.userData.eye;
+  const refresh = eye && (distance < 540 || g.userData.wasNear) &&
+    (g.userData.leaves!==maps.leaves || g.userData.ground!==maps.ground || !last || last.distanceToSquared(eye)>36 || g.userData.tier!==tier);
+  if (refresh) {
+    (g.userData.eye ??= new Vector3()).copy(eye);
+    g.userData.leaves=maps.leaves;
+    g.userData.ground=maps.ground;
+    g.userData.tier=tier;
+    g.userData.wasNear=distance < 540;
+  }
+  for (const child of g.children) {
+    const m = child as InstancedMesh;
+    if (m.userData.isDetail) continue;
+    if (refresh && m.userData.source) splitNear(g,m,eye,tier,maps);
+    m.visible = m.count>0 && (!m.userData.small || distance < 300 + tier*50);
+    m.castShadow = tier >= 2 && !m.userData.small && distance < 320;
+    if (m.userData.small) continue;
+    if (distance > 350 + tier * 85) {
+      m.geometry = m.userData.far ??= shape(m.name as Key,true);
+    } else m.geometry = m.userData.near;
+  }
+}
+
+export function buildVegetation(quality: Quality, start: number, end: number) {
+  return makeGrove(scatter(quality,start,end),(start+end)/2);
 }

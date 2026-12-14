@@ -36,7 +36,7 @@ const waterForCamera = (s: number) => {
 
 /** Height above the water, by place on the river. */
 const HEIGHT: ReadonlyArray<readonly [number, number]> = [
-  [0, 20], [110, 12], [220, 10.5], [560, 11.5], [700, 10.5], [1600, 10], [1900, 9], [2350, 11],
+  [0, 17], [110, 11], [168, 15], [212, 8.5], [293, 14], [340, 9], [424, 14], [484, 8.5], [560, 11.5], [700, 10.5], [1600, 10], [1700, 7], [1900, 9], [2100,6.8], [2350, 10], [2490,8.4],
   [2650, 14], [2800, 19], [2930, 24],
 ];
 const BACK = 38;
@@ -156,6 +156,8 @@ export class CameraRig {
       yaw = yawH + delta * turn;
       pitch = lerp(pitchH, pitch, turn);
     }
+    // Keep the subject above the reading area in portrait.
+    pitch -= portrait * keyed([[0,0.08],[100,0.02],[600,0.1],[1660,0.065],[1940,0.15],[2580,0.12],[2730,0]],s);
     // Keep the lamp above the contact card, clear of the progress rail.
     const beacon = this.pois.find(p => p.s === S.mouth);
     if (coast && beacon) {

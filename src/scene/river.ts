@@ -132,7 +132,11 @@ const BANK: ReadonlyArray<readonly [number, number]> = [
 ];
 
 export const waterLevel = (s: number) => keyed(WATER, s, false);
-export const halfWidth = (s: number) => keyed(WIDTH, s);
+export const halfWidth = (s: number) => {
+  const base = keyed(WIDTH, s);
+  const amp = Math.min(1.8, base * 0.085) * (1 - smoothstep(2560, 2730, s));
+  return base + amp * (0.65 * Math.sin(s * 0.087) + 0.35 * Math.sin(s * 0.21));
+};
 export const riverDepth = (s: number) => keyed(DEPTH, s);
 export const floodplain = (s: number) => keyed(PLAIN, s);
 
@@ -175,7 +179,9 @@ export function heightAt(s: number, v: number): number {
   const x = f.x + f.rx * v;
   const z = f.z + f.rz * v;
   const W = waterLevel(s);
-  const R = halfWidth(s);
+  const side = v < 0 ? -1 : 1;
+  const R = halfWidth(s) + smoothstep(12,80,s)*(1-smoothstep(2500,2690,s))*
+    (0.62*Math.sin(s*.37+side*1.45) + 0.35*Math.sin(s*.69+side*3.85));
   const a = Math.abs(v);
   let h: number;
   if (a < R) {
@@ -193,12 +199,16 @@ export function heightAt(s: number, v: number): number {
     const far = Math.max(0, d - P - shelf);
     const tier1 = Hh * smoothstep(0, Bw, far);
     const tier2 = Hh * 0.95 * smoothstep(Bw * 0.8, Bw * 2.7, far);
-    const ridge = ridged(x * 0.0032 + 11.3, z * 0.0032 - 4.1, 5);
+    const warp = fbm(x * 0.009, z * 0.007, 2);
+    const ridge = ridged(x * 0.0032 + 11.3 + warp * 0.17, z * 0.0032 - 4.1 - warp * 0.11, 4);
+    const ravine = Math.max(0, 1 - Math.abs(Math.sin(s * 0.077 + warp * 2 + v * 0.017)) * 3);
     const rough = fbm(x * 0.006, z * 0.006, 5);
     const bankFade = smoothstep(0, 6, d);
     h =
       plain +
-      (tier1 + tier2) * (0.7 + 0.6 * ridge) * (1 - alpine * 0.39) +
+      (fbm(x*.119,z*.119,2)*.34 + fbm(x*.038,z*.045,2)*.48)*smoothstep(.4,4,d) +
+      (ridged(x*.042,z*.051,2)-.5)*smoothstep(6,38,far)*3.7 +
+      (tier1 + tier2) * (0.7 + 0.6 * ridge - 0.115 * ravine * ravine) * (1 - alpine * 0.39) +
       rough * (1.0 + (tier1 + tier2) * 0.26) * bankFade +
       fbm(x * 0.03, z * 0.03, 3) * 0.55 * bankFade;
   }

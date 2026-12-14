@@ -46,9 +46,15 @@ const nav = [
   { href: "#pitches", label: t(ui.nav.pitches) },
   { href: "#contacto", label: t(ui.nav.contact) },
 ];
+const stops = [...nav.slice(0,3), {href:"#como-trabajo", label:t(chapters.how.title)},
+  ...nav.slice(3,5), {href:"#fuera-del-codigo", label:t(chapters.away.title)}, nav[5]];
 const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title, ...p.video }]));
 ---
 
+<picture class="river-cover" aria-hidden="true">
+  <source media="(max-aspect-ratio: 4/5)" srcset="/media/source-portrait.webp" />
+  <img alt="" fetchpriority="high" src="/media/source.webp" />
+</picture>
 <canvas id="scene" aria-hidden="true"></canvas>
 <div class="veil" aria-hidden="true"></div>
 
@@ -78,18 +84,24 @@ const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title,
     </a>
     <details class="chapters">
       <summary aria-label={t(ui.index)}><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 7h18M3 12h18M3 17h18"/></svg></summary>
-      <nav aria-label={t(ui.index)}>
-        {nav.map((n) => <a href={n.href} data-nav>{n.label}</a>)}
+      <nav aria-label={t(ui.index)} data-lenis-prevent>
+        {stops.map((n) => <a href={n.href} data-nav>{n.label}</a>)}
+        <button id="sound" type="button" aria-pressed="false">{lang === "es" ? "Sonido del río" : "River sounds"}</button>
+        <button id="landscape" type="button">{lang === "es" ? "Solo paisaje" : "Landscape only"}</button>
         <a class="reading-link" href="?view=read" data-river={t(ui.river)}>{t(ui.reading)}</a>
       </nav>
     </details>
   </div>
 </header>
 
+<button class="pill" id="return-story" type="button">{lang === "es" ? "Volver al relato" : "Back to the story"}</button>
 <aside class="rail" aria-hidden="true">
-  <div class="rail__track"><span class="rail__fill" id="rail-fill"></span></div>
+  <svg class="rail__track" viewBox="0 0 40 400" preserveAspectRatio="none">
+    <path id="rail-base" />
+    <path id="rail-fill" pathLength="1" />
+  </svg>
   <ol class="rail__marks">
-    {nav.map((n) => <li data-target={n.href}><span>{n.label}</span></li>)}
+    {stops.map((n) => <li data-target={n.href}><span>{n.label}</span></li>)}
   </ol>
 </aside>
 

@@ -4,7 +4,7 @@
 import {
   DataTexture, RepeatWrapping, LinearFilter, LinearMipmapLinearFilter,
   BufferGeometry,
-  CircleGeometry,
+  PlaneGeometry, Matrix4, Vector2,
   Color,
   Float32BufferAttribute,
   Mesh,
@@ -28,10 +28,17 @@ const vertex = /* glsl */ `
   varying vec3 vFlow;
   varying float vEdge;
   varying float vFoam;
+  vec3 swellAt(vec2 p, vec2 dir, float k, float amp, float speed) {
+    float phase = dot(p,dir)*k - speed*uTime;
+    return vec3(dir.x*0.42*cos(phase),sin(phase),dir.y*0.42*cos(phase))*amp;
+  }
   void main() {
     vec4 wp = modelMatrix * vec4(position, 1.0);
     float open = 1.0 - smoothstep(0.0, 0.4, aFlow.z);
-    wp.y += open * (sin(wp.x * 0.021 + uTime * 0.55) * 0.22 + sin(wp.z * 0.033 - uTime * 0.75) * 0.18);
+    if (open > 0.0) {
+      wp.xyz += open * (swellAt(wp.xz,vec2(0.6,0.8),0.18,0.31,1.33)
+        + swellAt(wp.xz,vec2(-0.28,0.96),0.31,0.16,1.74));
+    }
     vWorld = wp.xyz;
     vFlow = aFlow;
     vEdge = aEdge;
@@ -62,6 +69,13 @@ const fragment = /* glsl */ `
 
   uniform sampler2D uRipples;
   uniform int uCount;
+  uniform vec2 uBoat;
+  uniform vec2 uAxis;
+  uniform float uWake;
+  uniform mat4 uMirrorVP;
+  uniform sampler2D uMirror;
+  uniform float uReflect;
+  uniform vec2 uShore;
 
   void main() {
     vec2 p = vWorld.xz;
@@ -84,6 +98,15 @@ const fragment = /* glsl */ `
     vec3 base = mix(uDeep, uShallow, smoothstep(0.15, 1.0, vEdge)) * uAmbient;
     vec3 col = mix(base, sky, fres);
 
+    // Project only nearby silhouettes. The river slopes, so fade distant samples.
+    if (uReflect > 0.0 && dist < 145.0) {
+      vec4 mirror = uMirrorVP * vec4(vWorld, 1.0);
+      vec2 st = 0.5 + 0.5 * mirror.xy / max(mirror.w,0.01) + g * 0.083;
+      if (mirror.w > 0.0 && all(greaterThan(st,vec2(0))) && all(lessThan(st,vec2(1)))) {
+        vec4 reflected = texture2D(uMirror,st);
+        col = mix(col, reflected.rgb, reflected.a * uReflect * (0.24 + 0.55*fres) * (1.0-smoothstep(65.0,145.0,dist)));
+      }
+    }
     float sd = max(dot(R, uLightDir), 0.0);
     col += uLightColor * uLightI * (pow(sd, 260.0) * 2.4 + pow(sd, 22.0) * 0.06);
 
@@ -106,7 +129,16 @@ const fragment = /* glsl */ `
     col = mix(col, uShallow * uAmbient, shallows * 0.28);
     float edgeFoam = smoothstep(0.9, 1.045, vEdge + (n - 0.5) * 0.3) * 0.55;
     float fallFoam = vFoam * smoothstep(0.2, 0.7, n + vFoam * 0.35);
-    float foam = clamp(max(edgeFoam, fallFoam), 0.0, 1.0);
+    vec2 local = p - uBoat;
+    float along = dot(local,uAxis);
+    float across = abs(dot(local,vec2(-uAxis.y,uAxis.x)));
+    float wake = (1.0-smoothstep(0.08,0.56,abs(across - 0.86 - abs(along)*0.21 + (n-0.5)*0.63)))
+      * (1.0-smoothstep(2.0,14.0,abs(along))) * uWake;
+    float shore = length(p-uShore);
+    float breaker = (1.0-smoothstep(0.4,2.1,abs(shore-44.0-2.4*sin(uTime*0.9)-n*4.5)));
+    float depth = (1.0-smoothstep(0.18,1.0,vEdge))*(1.0-fres);
+    col *= 1.0 - depth * 0.14;
+    float foam = clamp(max(edgeFoam,fallFoam) + (wake*0.48+breaker*0.77)*n,0.0,1.0);
     vec3 foamCol = vec3(0.93, 0.96, 0.98) * (uAmbient * 0.9 + 0.1);
     col = mix(col, foamCol, foam * 0.85);
 
@@ -151,6 +183,9 @@ export function createWaterMaterial() {
     fragmentShader: fragment,
     uniforms: {
       uTime: { value: 0 },
+      uBoat: { value: new Vector2() }, uAxis: { value: new Vector2() }, uWake: { value: 0 },
+      uMirrorVP: { value: new Matrix4() }, uMirror: { value: null }, uReflect: { value: 0 },
+      uShore: { value: new Vector2() },
       uRipples: { value: ripples() },
       uCount: { value: 0 },
       uLightDir: { value: new Vector3(0, 1, 0) },
@@ -202,7 +237,7 @@ export function buildRiver(material: ShaderMaterial, quality: Quality): Mesh {
     const f = frameAt(s);
     const W = waterLevel(s);
     const R = Math.max(0.5, halfWidth(s));
-    const half = R + 2.6;
+    const half = R + 2.60;
     const slope = Math.abs(waterLevel(s + 3) - waterLevel(s - 3)) / 6;
     const speed = clamp(0.7 + slope * 16, 0.7, 7);
     const white = smoothstep(0.12, 0.55, slope);
@@ -238,12 +273,27 @@ export function buildRiver(material: ShaderMaterial, quality: Quality): Mesh {
   geo.computeBoundingSphere();
   const mesh = new Mesh(geo, material);
   mesh.name = "river";
+  mesh.userData.stepS = stepS;
+  mesh.userData.strip = across*6;
   mesh.matrixAutoUpdate = false;
   return mesh;
 }
 
-export function buildSea(material: ShaderMaterial): Mesh {
-  const geo = new CircleGeometry(7000, 96);
+// Rows are ordered along the river. Keep a margin for bends and camera setbacks.
+export function waterRange(mesh: Mesh, s: number, fogFar: number) {
+  const {stepS,strip} = mesh.userData;
+  const first = Math.max(0,Math.floor((s-400-WATER_START)/stepS))*strip;
+  const end = Math.min(mesh.geometry.index!.count,Math.ceil((s+fogFar*1.25+100-WATER_START)/stepS)*strip);
+  mesh.geometry.setDrawRange(first,end-first);
+}
+
+export function buildSea(material: ShaderMaterial, quality: Quality = "high"): Mesh {
+  // Concentrate vertices under the camera and spread the edges to the horizon.
+  const resolution = quality === "low" ? 80 : 128;
+  const geo = new PlaneGeometry(2,2,resolution,resolution);
+  const p = geo.attributes.position;
+  const warp = (u: number) => 104*u + 540*u**3 + 6356*u**9;
+  for (let i=0; i<p.count; i++) p.setXY(i,warp(p.getX(i)),warp(p.getY(i)));
   geo.rotateX(-Math.PI / 2);
   const f = frameAt(Math.min(S_MAX, 2950));
   geo.translate(f.x, 0, f.z);
