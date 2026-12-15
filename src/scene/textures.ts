@@ -68,25 +68,55 @@ export function signTexture(title: string, subtitle: string, accent: string): Ca
   return tex;
 }
 
-/** Floating label for lanterns and screens: light text with a soft dark halo. */
+/** Floating label for lanterns and screens: light text over a soft dark backdrop pill. */
 export function labelTexture(title: string, subtitle?: string): { tex: CanvasTexture; aspect: number } {
   const w = 1024;
-  const h = subtitle ? 300 : 200;
+  const h = subtitle ? 310 : 210;
   const cv = document.createElement("canvas");
   cv.width = w;
   cv.height = h;
   const ctx = cv.getContext("2d")!;
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.shadowColor = "rgba(5, 8, 20, 0.85)";
-  ctx.shadowBlur = 28;
+  ctx.font = `600 120px ${DISPLAY_FONT}`;
+  fitText(ctx, title, (p) => `600 ${p}px ${DISPLAY_FONT}`, w - 120, 118);
+  const titleW = ctx.measureText(title).width;
+  let subW = 0;
+  if (subtitle) {
+    fitText(ctx, subtitle, (p) => `500 ${p}px ${BODY_FONT}`, w - 160, 48);
+    subW = ctx.measureText(subtitle).width;
+  }
+  const pillW = Math.min(w - 24, Math.max(titleW, subW) + 120);
+  const pillH = h - 24;
+  const px = (w - pillW) / 2;
+  const py = 12;
+  const rad = Math.min(48, pillH * 0.35);
+  ctx.fillStyle = "rgba(8, 12, 24, 0.56)";
+  ctx.strokeStyle = "rgba(255, 236, 205, 0.16)";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(px + rad, py);
+  ctx.lineTo(px + pillW - rad, py);
+  ctx.quadraticCurveTo(px + pillW, py, px + pillW, py + rad);
+  ctx.lineTo(px + pillW, py + pillH - rad);
+  ctx.quadraticCurveTo(px + pillW, py + pillH, px + pillW - rad, py + pillH);
+  ctx.lineTo(px + rad, py + pillH);
+  ctx.quadraticCurveTo(px, py + pillH, px, py + pillH - rad);
+  ctx.lineTo(px, py + rad);
+  ctx.quadraticCurveTo(px, py, px + rad, py);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.shadowColor = "rgba(4, 7, 16, 0.85)";
+  ctx.shadowBlur = 18;
   ctx.fillStyle = "#fff6e6";
-  fitText(ctx, title, (p) => `600 ${p}px ${DISPLAY_FONT}`, w - 80, 120);
+  fitText(ctx, title, (p) => `600 ${p}px ${DISPLAY_FONT}`, w - 120, 118);
   ctx.fillText(title, w / 2, subtitle ? h * 0.38 : h / 2);
   if (subtitle) {
-    ctx.fillStyle = "rgba(255, 236, 205, 0.86)";
-    fitText(ctx, subtitle, (p) => `500 ${p}px ${BODY_FONT}`, w - 120, 50);
-    ctx.fillText(subtitle, w / 2, h * 0.78);
+    ctx.fillStyle = "rgba(255, 236, 205, 0.88)";
+    fitText(ctx, subtitle, (p) => `500 ${p}px ${BODY_FONT}`, w - 160, 48);
+    ctx.fillText(subtitle, w / 2, h * 0.76);
   }
   const tex = new CanvasTexture(cv);
   tex.colorSpace = SRGBColorSpace;

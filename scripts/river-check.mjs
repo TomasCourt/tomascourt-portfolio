@@ -68,7 +68,8 @@ try {
   // Canvas labels are irrelevant to projection. Avoid any real network requests.
   const ctx = {
     createLinearGradient: () => ({ addColorStop() {} }),
-    fillRect() {}, strokeRect() {}, fillText() {}, measureText: () => ({ width: 10 })
+    fillRect() {}, strokeRect() {}, fillText() {}, measureText: () => ({ width: 10 }),
+    beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {}, closePath() {}, fill() {}, stroke() {},
   };
   globalThis.document = { createElement: () => ({ getContext: () => ctx }) };
   TextureLoader.prototype.load = () => {};
@@ -148,7 +149,7 @@ try {
     }
     const { makeGrove } = await get("vegetation");
     const { treePack } = await get("treePack");
-    const maps = {ground:new Texture(),leaves:new Texture()};
+    const maps = {ground:new Texture(),leaves:new Texture(),silhouettes:new Texture()};
     for (const key of Object.keys(treePack)) {
       const poses = new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
       const g = makeGrove([{key,poses,colors:new Float32Array([1,1,1])}],0);

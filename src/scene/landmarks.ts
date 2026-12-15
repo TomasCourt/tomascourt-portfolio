@@ -36,7 +36,7 @@ import { dockS, dockSide, lanternS, milestoneS, S, screenS } from "./layout";
 import { rng, smoothstep } from "./math";
 import { WATERFALLS, addZone, frameAt, halfWidth, heightAt, riverDepth, waterLevel } from "./river";
 import { decodeSpecimen } from "./meshPack";
-import { propPack, type PropKey } from "./propPack";
+import { propPack, propWindows, type PropKey } from "./propPack";
 import { labelTexture, signTexture } from "./textures";
 import { paint, rockGeometry } from "./vegetation";
 import { WaterLights } from "./water";
@@ -47,6 +47,16 @@ function propGeometry(key: PropKey): BufferGeometry {
   g.computeVertexNormals();
   return g;
 }
+
+function addPropWindows(key: PropKey, m: Matrix4, windows: BufferGeometry[]) {
+  const list = propWindows[key];
+  if (!list) return;
+  for (const [x, y, z, w, h, rotY] of list) {
+    windows.push(new PlaneGeometry(w, h).rotateY(rotY).translate(x, y, z).applyMatrix4(m));
+  }
+}
+
+const HOUSE_KEYS: readonly PropKey[] = ["house_valley", "house_cabin", "house_cottage"];
 
 const EMBLEM_BY_ID: Record<string, PropKey> = {
   loop: "emblem_loop",
@@ -108,11 +118,11 @@ export function registerZones(data: SceneData) {
   data.companies.forEach((c, i) => {
     if (c.kind === "bridge") return; // a footbridge needs no plot
     const s = dockS(i);
-    addZone({ s, v: villageCenterV(s, dockSide(i)), r: 36, lift: 1.4 });
+    addZone({ s, v: villageCenterV(s, dockSide(i)), r: 25, lift: 1.35, top: 0.58 });
   });
   data.pitches.forEach((_, i) => {
     const s = screenS(i);
-    addZone({ s, v: screenCenterV(s, i % 2 === 0 ? -1 : 1), r: 26, lift: 1.3 });
+    addZone({ s, v: screenCenterV(s, i % 2 === 0 ? -1 : 1), r: 24, lift: 1.3 });
   });
   addZone({ s: S.lighthouse, v: lighthouseV() + 6, r: 46, lift: 19, top: 0.62 });
 }
@@ -176,8 +186,15 @@ export class Landmarks {
   private beams?: Object3D;
   private beamMat?: ShaderMaterial;
   private drifters?: { mesh: InstancedMesh; s0: Float32Array; frac: Float32Array; glows: Int32Array; from: number; to: number };
-  private windowMat = new MeshBasicMaterial({ color: WARM.clone() });
+  private windowMat = new MeshStandardMaterial({
+    color: "#4e6d84",
+    roughness: 0.16,
+    metalness: 0.34,
+    emissive: WARM.clone(),
+    emissiveIntensity: 0.08,
+  });
   private lanternMat = new MeshStandardMaterial({ color: "#f8dcae", emissive: "#ffae52", emissiveIntensity: 1.6, roughness: 0.6 });
+  private emblemMat = new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.55, emissive: "#4d3820", emissiveIntensity: 0.42 });
   private glassMat = new MeshBasicMaterial({ color: new Color(2.4, 2.0, 1.3) });
   private solid = new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.85 });
   private instancedMat = new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.85 });
@@ -186,6 +203,8 @@ export class Landmarks {
   private markers: Mesh[] = [];
   private lanterns: MeshStandardMaterial[] = [];
   private yacht = new Group();
+  private yachtBeacon?: Vector3;
+  private yachtBeaconIdx = -1;
   private condor = new Group();
   private gulls?: { mesh: InstancedMesh; center: Vector3 };
   private driftPose = new Object3D();
@@ -318,70 +337,80 @@ export class Landmarks {
     const M = new Matrix4();
     const L = new Matrix4();
 
-    // dock: deck reaching into the river on posts
-    const deckLen = Math.min(11, R * 0.6 + 4);
-    const deckV = side * (R + 2.5 - deckLen / 2);
+    // dock: timber pier reaching into the river on cross-braced pilings
+    const deckLen = Math.min(10.5, R * 0.55 + 3.8);
+    const deckV = side * (R + 2.4 - deckLen / 2);
     riverMatrix(s, deckV, W + 0.85, M);
     solid.push(paint(new BoxGeometry(3.4, 0.28, deckLen), "#8a6a4a").applyMatrix4(M));
+    for (const bx of [-1.58, 1.58]) {
+      solid.push(paint(new BoxGeometry(0.14, 0.24, deckLen), "#5d432f").translate(bx, 0.24, 0).applyMatrix4(M));
+    }
     const bed = W - riverDepth(s) - 0.4;
     for (const z of [-deckLen / 2 + 0.4, -deckLen / 6, deckLen / 6, deckLen / 2 - 0.4]) {
       for (const x of [-1.5, 1.5]) {
-        const hgt = W + 1.4 - bed;
+        const hgt = W + 1.5 - bed;
         L.makeTranslation(x, bed + hgt / 2 - (W + 0.85), z);
         solid.push(paint(new CylinderGeometry(0.16, 0.18, hgt, 6), "#5b4330").applyMatrix4(L.premultiply(M)));
       }
+      // Bollards at the river tip of the pier
+      if (Math.abs(z - (side > 0 ? -deckLen / 2 + 0.4 : deckLen / 2 - 0.4)) < 0.2) {
+        for (const x of [-1.45, 1.45]) {
+          solid.push(paint(new CylinderGeometry(0.14, 0.16, 0.65, 6), "#3e2f24").translate(x, 0.35, z).applyMatrix4(M));
+        }
+      }
     }
+    // Stone riverfront quay boulders anchoring the terrace edge
+    for (let k = -3; k <= 3; k++) {
+      const bs = s + k * 4.4 + (r() - 0.5) * 1.4;
+      const bR = halfWidth(bs);
+      const bW = waterLevel(bs);
+      const sz = 0.8 + r() * 0.9;
+      riverMatrix(bs, side * (bR + 1.1 + r() * 0.9), bW + 0.35, M);
+      L.makeRotationY(r() * Math.PI).scale(new Vector3(sz * 1.2, sz * 0.75, sz));
+      solid.push(paint(rockGeometry(), k % 2 ? "#7b756d" : "#8d857b").applyMatrix4(L.premultiply(M)));
+    }
+    // Gravel walkway from the pier to the hero station
+    riverMatrix(s, side * (R + 6.4), ground - 0.02, M);
+    solid.push(paint(new BoxGeometry(2.6, 0.08, 7.6), "#a89d8b").applyMatrix4(M));
     // moored boat
     riverMatrix(s + 3.6, side * (R - deckLen * 0.55), W + 0.12, M);
     solid.push(boatGeometry(["#e8e2d6", "#2f5d7c", "#b5503a", "#3f6b4a"][i % 4]).applyMatrix4(M));
 
-    // boathouse on the bank
-    riverMatrix(s - 1, side * (R + 9), ground, M);
+    // Self-contained hero station diorama centered behind the pier (no colliding box!)
+    riverMatrix(s + 0.5, side * (R + 11.2), ground - 0.15, M);
     L.makeRotationY(side > 0 ? 0 : Math.PI);
     const bh = new Matrix4().multiplyMatrices(M, L);
-    solid.push(paint(new BoxGeometry(5.2, 3.2, 5).translate(0, 1.6, 0), "#9b7653").applyMatrix4(bh));
-    solid.push(paint(roofGeometry(5.6, 5.4).translate(0, 3.2, 0), "#5e3a2c").applyMatrix4(bh));
-
-    // The landing changes with the work done at each stop.
-    const detail = (geo: BufferGeometry, hex: string) => solid.push(paint(geo,hex).applyMatrix4(bh));
-    detail(new BoxGeometry(5.45,0.24,5.3).translate(0,3.14,0),c.accent);
     const stationKey = STATION_BY_ID[c.id];
-    if (stationKey) solid.push(propGeometry(stationKey).applyMatrix4(bh));
-    else for (let j = 0; j < 2; j++) detail(new BoxGeometry(2.4, 1.5, 1.5).translate(4 + j * 3.2, 0.9, 0), c.accent);
-
-    // houses on the plot behind, facing the river
-    const walls = ["#f1ebe0", "#ead9c4", "#dcc8b0", "#f4e6cf", "#e5ddd0"];
-    const roofs = ["#b5543c", "#9a4632", "#7d5a48", "#a8604a"];
-    const n = this.quality === "low" ? 4 : 6;
-    for (let k = 0; k < n; k++) {
-      const ds = -24 + (48 * k) / (n - 1) + (r() - 0.5) * 6;
-      const dv = R + 15 + r() * 20;
-      const w = 4 + r() * 2.4;
-      const d = 4 + r() * 2;
-      const h = 2.8 + r() * 1.6;
-      riverMatrix(s + ds, side * dv, ground - 0.2, M);
-      // face the river: local -Z points to the water for side > 0
-      L.makeRotationY((side > 0 ? 0 : Math.PI) + (r() - 0.5) * 0.4);
-      const hm = new Matrix4().multiplyMatrices(M, L);
-      const wall = paint(new BoxGeometry(w,h,d,1,3,1).translate(0,h/2,0),walls[(k+i)%walls.length]);
-      const color = wall.attributes.color;
-      for (let n=0;n<color.count;n++) {
-        const y = wall.attributes.position.getY(n)/h;
-        const shade = 0.69 + Math.sin(y*Math.PI)*0.34;
-        color.setXYZ(n,color.getX(n)*shade,color.getY(n)*shade,color.getZ(n)*shade);
-      }
-      solid.push(wall.applyMatrix4(hm));
-      solid.push(paint(roofGeometry(w, d).translate(0, h, 0), roofs[(k * 3 + i) % roofs.length]).applyMatrix4(hm));
-      solid.push(paint(new BoxGeometry(0.9, 1.7, 0.08).translate(-w * 0.18, 0.85, -d / 2 - 0.03), "#5a3e2a").applyMatrix4(hm));
-      for (const wx of [w * 0.22, -w * 0.42]) {
-        if (wx < 0 && w < 4.6) continue;
-        const win = new PlaneGeometry(0.8, 0.85).rotateY(Math.PI).translate(wx, h * 0.58, -d / 2 - 0.04);
-        windows.push(win.applyMatrix4(hm));
-      }
+    if (stationKey) {
+      solid.push(propGeometry(stationKey).applyMatrix4(bh));
+      addPropWindows(stationKey, bh, windows);
     }
 
-    const signPos = this.sign(s - 10, side, c, solid);
-    this.pois.push({ s, pos: signPos.clone().add(new Vector3(0, -0.8, 0)), side, range: 135, strength: 0.55 });
+    // Well-spaced flanking Blender houses (zero Monopoly cubes, zero overlap)
+    const plots: [number, number, number][] = [
+      [-16.5, R + 13.0, 0.16],
+      [17.5, R + 13.5, -0.18],
+      ...(this.quality === "high" ? [[10.0, R + 22.8, 0.08] as [number, number, number]] : []),
+    ];
+    plots.forEach(([ds, dv, yawJitter], k) => {
+      const hKey = HOUSE_KEYS[(i + k) % HOUSE_KEYS.length];
+      riverMatrix(s + ds, side * dv, ground - 0.15, M);
+      L.makeRotationY((side > 0 ? 0 : Math.PI) + yawJitter);
+      const hm = new Matrix4().multiplyMatrices(M, L);
+      solid.push(propGeometry(hKey).applyMatrix4(hm));
+      addPropWindows(hKey, hm, windows);
+      // Low split-rail timber fence beside front yard
+      L.makeTranslation(0, 0.35, -3.6);
+      solid.push(paint(new BoxGeometry(3.6, 0.09, 0.09), "#694c34").applyMatrix4(L.clone().premultiply(hm)));
+      for (const fx of [-1.6, 0, 1.6]) {
+        L.makeTranslation(fx, 0.35, -3.6);
+        solid.push(paint(new BoxGeometry(0.11, 0.72, 0.11), "#563d29").applyMatrix4(L.clone().premultiply(hm)));
+      }
+    });
+
+    const signPos = this.sign(s - 11.5, side, c, solid);
+    const heroFocus = worldPoint(s + 0.5, side * (R + 11.0), ground + 2.4);
+    this.pois.push({ s, pos: signPos.clone().lerp(heroFocus, 0.5), side, range: 135, strength: 0.55 });
 
     // lamp post by the dock
     const lampPos = worldPoint(s + 5, side * (R + 2.2), ground + 3.6);
@@ -399,30 +428,31 @@ export class Landmarks {
     if (windows.length) this.group.add(new Mesh(mergeGeometries(windows)!, this.windowMat));
   }
 
-  /** Painted board on two posts at the river's edge, turned towards boats coming downstream. */
+  /** Human-scale harbor sign beside the pier entrance so it never blocks the architecture. */
   private sign(signS: number, side: number, c: SceneData["companies"][number], solid: BufferGeometry[]) {
     const R = halfWidth(signS);
-    const signV = side * (R + 4.2);
-    const signBase = waterLevel(signS) + 1.4;
-    const signPos = worldPoint(signS, signV, signBase + 3.2);
+    const signV = side * (R + 3.2);
+    const signBase = waterLevel(signS) + 1.35;
+    const signPos = worldPoint(signS, signV, signBase + 2.15);
     const f = frameAt(signS);
     const face = new Vector3(-f.tx * 0.85 - side * f.rx * 0.55, 0, -f.tz * 0.85 - side * f.rz * 0.55).normalize();
     const yaw = Math.atan2(face.x, face.z);
     const signM = new Matrix4().makeRotationY(yaw).setPosition(signPos);
     const L = new Matrix4();
-    const bw = 8.2;
-    const bhgt = 2.9;
-    solid.push(paint(new BoxGeometry(bw + 0.4, bhgt + 0.4, 0.25), "#4a3626").applyMatrix4(signM));
-    for (const px of [-bw * 0.36, bw * 0.36]) {
-      L.makeTranslation(px, -2.2, -0.05);
-      solid.push(paint(new CylinderGeometry(0.16, 0.18, 4.6, 6), "#4a3626").applyMatrix4(L.premultiply(signM)));
+    const bw = 5.2;
+    const bhgt = 1.85;
+    solid.push(paint(new BoxGeometry(bw + 0.34, bhgt + 0.34, 0.22), "#4a3626").applyMatrix4(signM));
+    solid.push(paint(roofGeometry(bw + 0.55, 0.68).translate(0, bhgt * 0.5 + 0.16, 0), "#5e3a2c").applyMatrix4(signM));
+    for (const px of [-bw * 0.38, bw * 0.38]) {
+      L.makeTranslation(px, -1.3, -0.05);
+      solid.push(paint(new CylinderGeometry(0.13, 0.15, 3.0, 6), "#4a3626").applyMatrix4(L.premultiply(signM)));
     }
     const tex = signTexture(c.name, c.sign, c.accent);
     const board = new Mesh(
       new PlaneGeometry(bw, bhgt),
       new MeshStandardMaterial({ map: tex, emissive: "#ffffff", emissiveMap: tex, emissiveIntensity: 0.35, roughness: 0.85 }),
     );
-    board.position.copy(signPos).addScaledVector(face, 0.14);
+    board.position.copy(signPos).addScaledVector(face, 0.12);
     board.rotation.y = yaw;
     this.group.add(board);
     this.pickables.push({ object: board, type: "company", id: c.id });
@@ -547,31 +577,25 @@ export class Landmarks {
     L.makeTranslation(0, (bed + top) / 2, -0.12);
     solid.push(paint(new BoxGeometry(0.12, top - bed, 0.12), "#3a3633").applyMatrix4(L.premultiply(M)));
 
-    // cabin on the bank, facing the river
-    riverMatrix(s + 2, side * (R + 13), ground - 0.2, M);
+    // Elevated Blender research station cabin + deck + instruments
+    riverMatrix(s + 1, side * (R + 10.5), ground - 0.15, M);
     L.makeRotationY(side > 0 ? 0 : Math.PI);
     const cm = new Matrix4().multiplyMatrices(M, L);
-    const cw = 7;
-    const cd = 4.6;
-    const ch = 3.2;
-    solid.push(paint(new BoxGeometry(cw, ch, cd).translate(0, ch / 2, 0), "#e9e3d6").applyMatrix4(cm));
-    solid.push(paint(roofGeometry(cw, cd).translate(0, ch, 0), "#3f5f6e").applyMatrix4(cm));
-    solid.push(paint(new BoxGeometry(0.95, 1.8, 0.08).translate(-cw * 0.28, 0.9, -cd / 2 - 0.03), "#4f3a2a").applyMatrix4(cm));
-    for (const wx of [cw * 0.08, cw * 0.32]) windows.push(new PlaneGeometry(1.1, 0.8).rotateY(Math.PI).translate(wx, ch * 0.6, -cd / 2 - 0.04).applyMatrix4(cm));
-    // satellite dish on a mast beside the cabin, tilted up towards the sky
-    riverMatrix(s - 4, side * (R + 9.5), ground - 0.2, M);
+    solid.push(propGeometry("station_csiro").applyMatrix4(cm));
+    addPropWindows("station_csiro", cm, windows);
+    // Dish mast beside the station deck
+    riverMatrix(s - 5.2, side * (R + 9.2), ground - 0.15, M);
     solid.push(paint(new CylinderGeometry(0.12, 0.16, 4.2, 6).translate(0, 2.1, 0), "#6d6a66").applyMatrix4(M));
-    const dish = new SphereGeometry(1.6, 14, 6, 0, Math.PI * 2, 0, Math.PI * 0.3);
-    dish.scale(1, 0.7, 1).rotateX(Math.PI); // a shallow bowl, open side up
-    const feed = new CylinderGeometry(0.05, 0.05, 1.3, 5).translate(0, 0.65, 0);
-    const tilt = new Matrix4().makeRotationX(side > 0 ? -0.75 : 0.75).premultiply(new Matrix4().makeRotationY(0.6)).setPosition(0, 4.5, 0);
+    const dish = new SphereGeometry(1.5, 14, 6, 0, Math.PI * 2, 0, Math.PI * 0.3);
+    dish.scale(1, 0.7, 1).rotateX(Math.PI);
+    const feed = new CylinderGeometry(0.05, 0.05, 1.2, 5).translate(0, 0.6, 0);
+    const tilt = new Matrix4().makeRotationX(side > 0 ? -0.75 : 0.75).premultiply(new Matrix4().makeRotationY(0.6)).setPosition(0, 4.4, 0);
     solid.push(paint(dish, "#f2f0ec").applyMatrix4(tilt.clone().premultiply(M)));
     solid.push(paint(feed, "#6d6a66").applyMatrix4(tilt.clone().premultiply(M)));
-    riverMatrix(s - 6.5, side * (R + 6.5), ground - 0.2, M);
-    solid.push(propGeometry("station_csiro").applyMatrix4(M));
 
-    const signPos = this.sign(s - 10, side, c, solid);
-    this.pois.push({ s, pos: signPos.clone().add(new Vector3(0, -0.8, 0)), side, range: 135, strength: 0.55 });
+    const signPos = this.sign(s - 11.5, side, c, solid);
+    const stationFocus = worldPoint(s + 1, side * (R + 10.5), ground + 2.2);
+    this.pois.push({ s, pos: signPos.clone().lerp(stationFocus, 0.5), side, range: 135, strength: 0.55 });
 
     // lamp at the end of the pier
     const lampPos = worldPoint(s + 6, side * (R - deckLen + 2.4), W + 3.4);
@@ -600,24 +624,29 @@ export class Landmarks {
     const obj = new Group();
     const emblemKey = EMBLEM_BY_ID[p.id];
     const raft = mergeGeometries([
-      paint(new CylinderGeometry(1.52, 1.36, 0.34, 9), "#7a5a3c"),
-      paint(new CylinderGeometry(0.1, 0.1, 0.5, 5).translate(-0.28, 0.42, 0), "#3a2a1e"),
+      paint(new CylinderGeometry(1.88, 1.68, 0.36, 8), "#7a5a3c"),
+      paint(new CylinderGeometry(1.94, 1.94, 0.08, 8).translate(0, 0.16, 0), "#5e432b"),
+      paint(new CylinderGeometry(0.1, 0.1, 0.5, 5).translate(-0.56, 0.42, 0), "#3a2a1e"),
       ...Array.from({ length: 6 }, (_, k) => {
         const r = k * Math.PI / 3;
         return paint(new CylinderGeometry(0.035, 0.045, 1.2, 4)
-          .translate(-0.28 + Math.cos(r) * 0.58, 1.23, Math.sin(r) * 0.58), "#573124");
+          .translate(-0.56 + Math.cos(r) * 0.58, 1.23, Math.sin(r) * 0.58), "#573124");
       }),
-      paint(new ConeGeometry(0.72, 0.42, 8).translate(-0.28, 2.05, 0), "#3a2a1e"),
-      paint(new CylinderGeometry(0.66, 0.66, 0.08, 8).translate(-0.28, 0.64, 0), "#3a2a1e"),
-      ...(emblemKey ? [propGeometry(emblemKey).scale(0.88, 0.88, 0.88).translate(0.78, 0.17, 0)] : []),
+      paint(new ConeGeometry(0.72, 0.42, 8).translate(-0.56, 2.05, 0), "#3a2a1e"),
+      paint(new CylinderGeometry(0.66, 0.66, 0.08, 8).translate(-0.56, 0.64, 0), "#3a2a1e"),
     ])!;
     obj.add(new Mesh(raft, this.solid));
+    if (emblemKey) {
+      const sculpture = new Mesh(propGeometry(emblemKey).scale(1.18, 1.18, 1.18).translate(0.66, 0.20, 0), this.emblemMat);
+      obj.add(sculpture);
+      this.pickables.push({ object: sculpture, type: "project", id: p.id });
+    }
     const tint = ["#ffa355","#ffe09b","#f99167","#f5b074","#8adddf","#9ad1ff","#f0a2bc","#f9ce71"][i%8];
     const paper = this.lanternMat.clone();
     paper.emissive.set(tint);
     this.lanterns.push(paper);
-    const body = new Mesh(new CylinderGeometry(0.47+0.05*(i%3),0.58,1.15,5+i%6).translate(-0.28,1.22,0),paper);
-    obj.add(new Mesh(new TorusGeometry(0.6,0.033,4,16).rotateX(Math.PI/2).translate(-0.28,1.45,0),this.glassMat));
+    const body = new Mesh(new CylinderGeometry(0.47+0.05*(i%3),0.58,1.15,5+i%6).translate(-0.56,1.22,0),paper);
+    obj.add(new Mesh(new TorusGeometry(0.6,0.033,4,16).rotateX(Math.PI/2).translate(-0.56,1.45,0),this.glassMat));
     obj.add(body);
     const base = worldPoint(s, v, W);
     obj.position.copy(base);
@@ -681,16 +710,24 @@ export class Landmarks {
     const L = new Matrix4();
     const solid: BufferGeometry[] = [];
     solid.push(paint(new BoxGeometry(w + 0.7, h + 0.7, 0.3).translate(0, 0, -0.2), "#1b1a1d").applyMatrix4(M));
-    for (const px of [-(w / 2 + 0.2), w / 2 + 0.2]) {
-      const ph = lift + h + 0.4;
+    for (const px of [-(w / 2 + 0.25), w / 2 + 0.25]) {
+      const ph = lift + h + 0.5;
       L.makeTranslation(px, -h / 2 - lift + ph / 2, -0.45);
-      solid.push(paint(new BoxGeometry(0.32, ph, 0.32), "#2a2725").applyMatrix4(L.clone().premultiply(M)));
+      solid.push(paint(new BoxGeometry(0.36, ph, 0.36), "#4f3a2a").applyMatrix4(L.clone().premultiply(M)));
+      L.makeRotationX(-0.34).setPosition(px, -h / 2 - lift + ph * 0.35, -1.6);
+      solid.push(paint(new BoxGeometry(0.22, ph * 0.76, 0.22), "#4f3a2a").applyMatrix4(L.clone().premultiply(M)));
     }
-    // benches for the audience
+    solid.push(paint(new BoxGeometry(w + 1.4, 0.32, 0.45).translate(0, h / 2 + 0.45, -0.35), "#5e432e").applyMatrix4(M));
+    // Timber string-light poles flanking the lawn
+    for (const px of [-w / 2 - 3, w / 2 + 3]) {
+      L.makeTranslation(px, -h / 2 - lift + 2.15, 5);
+      solid.push(paint(new CylinderGeometry(0.11, 0.14, 4.3, 6), "#3f2e21").applyMatrix4(L.clone().premultiply(M)));
+    }
+    // Slatted wooden park benches for the audience
     for (let row = 0; row < 3; row++) {
       for (let k = -1; k <= 1; k++) {
-        L.makeTranslation(k * 3.4 + (row % 2) * 1.2, -h / 2 - lift + 0.25, 8 + row * 2.6);
-        solid.push(paint(new BoxGeometry(2.4, 0.42, 0.7), "#6b4e36").applyMatrix4(L.clone().premultiply(M)));
+        L.makeRotationY(-Math.PI * 0.5).setPosition(k * 3.4 + (row % 2) * 1.1, -h / 2 - lift, 8 + row * 2.7);
+        solid.push(propGeometry("cinema_bench").applyMatrix4(L.clone().premultiply(M)));
       }
     }
     // projector on a stand behind the audience
@@ -760,12 +797,21 @@ export class Landmarks {
 
   /** A detailed sailing reference to Hope and coastal gulls where the current meets the Pacific. */
   private horizon() {
-    const cloth = new MeshBasicMaterial({ color: "#ffe5b8", side: DoubleSide });
+    const cloth = new MeshStandardMaterial({
+      color: "#fff1d2",
+      emissive: "#384664",
+      emissiveIntensity: 0.48,
+      roughness: 0.72,
+      side: DoubleSide,
+    });
     const sail = new BufferGeometry();
     sail.setAttribute("position", new Float32BufferAttribute([
-      0.15,1.1,0, 0.05,8.4,0, -3.5,1.2,-0.55,
-      0.35,1.1,0, 0.15,7.4,0, 3.1,1.05,-0.32,
+      0.15,1.1,0, 0.05,8.4,0, -1.8,1.15,-0.55,
+      -1.8,1.15,-0.55, 0.05,8.4,0, -3.5,1.2,-0.55,
+      0.35,1.1,0, 0.15,7.4,0, 1.7,1.08,-0.38,
+      1.7,1.08,-0.38, 0.15,7.4,0, 3.1,1.05,-0.32,
     ], 3));
+    sail.computeVertexNormals();
     const hull = new Mesh(mergeGeometries([
       boatGeometry("#faf1dc").scale(2.05, 1.65, 1.35),
       paint(new BoxGeometry(2.6, 0.45, 1.25).translate(-0.3, 0.62, 0), "#eee6d6"),
@@ -781,6 +827,8 @@ export class Landmarks {
       -3.8, 0.04, -0.25, -4.1, 0.04, 0, -10.5, 0.04, -1.9,
     ], 3));
     this.yacht.add(hull, new Mesh(sail, cloth), new Mesh(wake, wakeMat));
+    this.yachtBeacon = new Vector3(0, -1000, 0);
+    this.yachtBeaconIdx = this.glow.add(this.yachtBeacon, WARM, 2.2, 1.2, -1);
     this.condor.add(new Mesh(propGeometry("condor").scale(1.3, 1.3, 1.3), this.solid));
     const gullCount = this.quality === "low" ? 4 : 7;
     const gullMesh = new InstancedMesh(propGeometry("seagull"), this.instancedMat, gullCount);
@@ -826,6 +874,17 @@ export class Landmarks {
         const b = rockGeometry().rotateY(i*2.39).scale(size,size*.78,size*1.38);
         parts.push(paint(b.translate(center.x,center.y,center.z),i%3?"#5e6062":"#45494e"));
       }
+      // Large canyon rock buttresses framing each waterfall lip so the water drop breaks naturally
+      for (const side of [-1, 1]) {
+        for (let k = 0; k < 4; k++) {
+          const ps = s - 2.5 + k * 2.1;
+          const R = halfWidth(ps);
+          const center = worldPoint(ps, side * (R * 0.92 + k * 0.6), waterLevel(ps) - 0.8);
+          const size = 1.6 + rand() * 1.9;
+          const b = rockGeometry().rotateY(k * 1.4 + side).scale(size * 1.25, size * 1.05, size * 1.35);
+          parts.push(paint(b.translate(center.x, center.y, center.z), k % 2 ? "#595c61" : "#44484d"));
+        }
+      }
       for(let i=0;i<13;i++) {
         const v = (rand()-0.5)*6.8;
         const start = s-7+rand()*6;
@@ -868,16 +927,32 @@ export class Landmarks {
       solid.push(paint(g, hex).applyMatrix4(L.clone().premultiply(M)));
     };
     at(new CylinderGeometry(2.5, 2.5, 0.4, 14), "#2d2b2b", 15.2);
+    for (let k = 0; k < 10; k++) {
+      const a = (k / 10) * Math.PI * 2;
+      L.makeTranslation(Math.cos(a) * 2.35, 15.85, Math.sin(a) * 2.35);
+      solid.push(paint(new CylinderGeometry(0.05, 0.05, 0.95, 5), "#2d2b2b").applyMatrix4(L.clone().premultiply(M)));
+    }
     at(new CylinderGeometry(1.75, 1.75, 0.3, 12), "#2d2b2b", 17.6);
     at(new ConeGeometry(1.8, 1.6, 12), "#8e2b24", 18.6);
-    // keeper's cottage
-    L.makeTranslation(5.5, 0, 3);
+    // Faceted granite coastal cliff buttresses around the headland
+    const cliffRng = rng(881);
+    for (let k = 0; k < 28; k++) {
+      const cs = s - 34 + (68 * k) / 27 + (cliffRng() - 0.5) * 3;
+      const cv = v - 22 + (k % 5) * 4.5 + (cliffRng() - 0.5) * 4;
+      const hRock = heightAt(cs, cv);
+      const sz = 2.8 + cliffRng() * 4.2;
+      const cr = worldPoint(cs, cv, hRock - 0.6);
+      const b = rockGeometry().rotateY(cliffRng() * Math.PI * 2).scale(sz * 1.25, sz * 1.45, sz * 1.15);
+      solid.push(paint(b.translate(cr.x, cr.y, cr.z), k % 3 ? "#51555e" : "#64676e"));
+    }
+    // Detailed Blender keeper's cottage
+    L.makeRotationY(0.18).setPosition(5.8, -0.2, 2.8);
     const cm = L.clone().premultiply(M);
-    solid.push(paint(new BoxGeometry(5, 3, 4).translate(0, 1.5, 0), "#ece6dc").applyMatrix4(cm));
-    solid.push(paint(roofGeometry(5.2, 4.2).translate(0, 3, 0), "#8e2b24").applyMatrix4(cm));
+    solid.push(propGeometry("lighthouse_keeper").applyMatrix4(cm));
+    const windows: BufferGeometry[] = [];
+    addPropWindows("lighthouse_keeper", cm, windows);
     this.group.add(new Mesh(mergeGeometries(solid)!, this.solid));
-    const win = new PlaneGeometry(0.8, 0.8).rotateY(Math.PI).translate(5.5 + 1.2, 1.6, 3 - 2.04).applyMatrix4(M);
-    this.group.add(new Mesh(win, this.windowMat));
+    if (windows.length) this.group.add(new Mesh(mergeGeometries(windows)!, this.windowMat));
 
     const lamp = new Vector3(0, 16.5, 0).applyMatrix4(M);
     const glass = new Mesh(new CylinderGeometry(1.25, 1.25, 2.0, 12), this.glassMat);
@@ -959,6 +1034,10 @@ export class Landmarks {
       const v = 15 + 12 * Math.sin(time * 0.06);
       this.yacht.position.set(f.x + f.rx*v, waterLevel(2820) + 0.18 + 0.13*Math.sin(time), f.z + f.rz*v);
       this.yacht.rotation.set(0.14 + 0.04 * Math.cos(time), 0.42, 0.10 * Math.sin(time * 0.7));
+      if (this.yachtBeaconIdx >= 0 && this.yachtBeacon) {
+        this.yachtBeacon.copy(this.yacht.position).add(new Vector3(0, 1.5, 0));
+        this.glow.set(this.yachtBeaconIdx, this.yachtBeacon);
+      }
     }
     if (this.gulls) {
       this.gulls.mesh.visible = position > 2350;
@@ -981,7 +1060,7 @@ export class Landmarks {
       }
     }
     const lamps = a.lamps;
-    this.windowMat.color.copy(WARM).multiplyScalar(0.12 + 2.2 * lamps);
+    this.windowMat.emissiveIntensity = 0.05 + 2.2 * lamps;
     this.markers.forEach((o,i) => {o.visible = position>1190 && position<1920; o.rotation.z=0.08*Math.sin(time*1.2+i);});
     this.flecks.forEach((o,i) => {o.visible = Math.abs(position-screenS(i))<145; o.position.y=0.31*Math.sin(0.6*time+i);});
     this.lanterns.forEach((mat,i) => {

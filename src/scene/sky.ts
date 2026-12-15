@@ -62,7 +62,8 @@ const fragment = /* glsl */ `
     float bank = smoothstep(0.43,0.75,fbm(cp*1.93 - uTime*0.003));
     col = mix(col, cloudCol*0.84, bank*cloudMask*0.26);
     float shafts = pow(max(0.0,sd),8.0)*sunUp*(1.0-uNight);
-    col += uSunColor * shafts * (0.13 + 0.09*sin(74.0*d.x+6.0*d.y+3.0*bank)) * (1.0-c);
+    float streak = 0.72 + 0.28 * fbm(vec2(d.x * 3.5 - d.z * 1.8, h * 2.5 - uTime * 0.008));
+    col += uSunColor * shafts * 0.14 * streak * (1.0 - c);
     // stars
     if (uStars > 0.001) {
       vec3 sp = d * 260.0;

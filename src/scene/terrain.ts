@@ -42,10 +42,10 @@ function lateralColumns(quality: Quality): number[] {
 const C = {
   sand: new Color("#c8b48c"),
   mud: new Color("#6d5c48"),
-  grass: new Color("#84975c"),
-  lush: new Color("#577d52"),
-  dry: new Color("#a39a5a"),
-  forest: new Color("#3d5a29"),
+  grass: new Color("#748750"),
+  lush: new Color("#4d6e45"),
+  dry: new Color("#9b9158"),
+  forest: new Color("#344e27"),
   rock: new Color("#7c7068"),
   andes: new Color("#997766"),
   darkRock: new Color("#534d57"),
@@ -61,11 +61,12 @@ function groundColor(s: number, x: number, z: number, h: number, slope: number, 
   const above = h - W;
   const n = fbm(x * 0.02, z * 0.02, 3);
   const n2 = fbm(x * 0.004 + 9.1, z * 0.004 - 3.3, 3);
+  const scrub = fbm(x * 0.011 - 4.3, z * 0.011 + 6.7, 3);
 
-  // meadows, drier with height, darker forest patches
+  // meadows, drier with height, darker sclerophyllous scrub patches on open slopes
   out.copy(C.grass).lerp(C.lush, smoothstep(-0.3, 0.5, n2));
   out.lerp(C.dry, smoothstep(25, 110, above + n * 30) * 0.8);
-  out.lerp(C.forest, smoothstep(0.15, 0.55, n) * 0.6);
+  out.lerp(C.forest, smoothstep(0.08, 0.52, n * 0.65 + scrub * 0.5) * 0.68);
 
   const coast = smoothstep(1870, 2590, s);
   out.lerp(C.dry, 0.32 * smoothstep(450, 930, s) * (1 - coast));

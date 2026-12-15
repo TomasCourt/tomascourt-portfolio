@@ -40,10 +40,10 @@ export class FrameClock {
     return fps;
   }
 
-  nextTier(fps: number, tier: number, ceiling: number) {
-    this.stable = fps > 55 ? this.stable + 1 : 0;
-    if (fps < (tier > 1 ? 42 : 27)) return Math.max(0, tier - 1);
-    if (this.stable < 6) return tier;
+  nextTier(fps: number, tier: number, ceiling: number, floor = 0) {
+    this.stable = fps > 52 ? this.stable + 1 : 0;
+    if (fps < (tier > 1 ? 38 : 25)) return Math.max(floor, tier - 1);
+    if (this.stable < 3) return tier;
     this.stable = 0;
     return Math.min(ceiling, tier + 1);
   }

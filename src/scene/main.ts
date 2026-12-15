@@ -57,17 +57,18 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const { canvas, data } = opts;
   const quality = detectQuality();
   const mobile = quality === "low";
+  const floor = mobile ? 0 : 1;
   let tier = mobile ? 1 : window.devicePixelRatio > 1.5 ? 3 : 2;
   try {
-    const saved = sessionStorage.getItem("river-quality");
-    if (saved && /^[0-3]$/.test(saved)) tier = Math.min(tier, Number(saved));
+    const saved = sessionStorage.getItem("river-quality-v2");
+    if (saved && /^[0-3]$/.test(saved)) tier = Math.max(floor, Math.min(tier, Number(saved)));
   } catch { /* storage may be blocked */ }
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const progress = (p: number) => opts.onProgress?.(p);
 
   const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "default" });
   const limit = (inMotion: boolean) => {
-    const pixels = [440000, 820000, 1760000, 2900000][tier] * (inMotion ? 0.78 : 1);
+    const pixels = [480000, 960000, 1840000, 3000000][tier] * (inMotion ? 0.82 : 1);
     return Math.min(window.devicePixelRatio || 1, [1, 1.25, 1.5, 2][tier],
       Math.sqrt(pixels / Math.max(1, innerWidth * innerHeight)));
   };
@@ -182,6 +183,11 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const foliage = new TextureLoader().load("/media/river-leaves.webp", t => {
     t.colorSpace=SRGBColorSpace;
     maps.leaves=t;
+    invalidate();
+  });
+  const silhouettes = new TextureLoader().load("/media/river-silhouettes.webp", t => {
+    t.colorSpace = SRGBColorSpace;
+    maps.silhouettes = t;
     invalidate();
   });
   const landmarks = new Landmarks(data, glow, lights, quality, invalidate);
@@ -563,17 +569,17 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
         ].join("\n") + (tour ? `\nΣ ${tour.fps} fps · p95 ${tour.p95} ms · max ${tour.peakCalls} calls` : "");
       }
     }
-    if (force || reduced) {
+    if (force || reduced || now - first < 2200) {
       clock.reset();
       return;
     }
     const fps = clock.sample(now, active);
     if (fps !== undefined) {
       const before = tier;
-      tier = clock.nextTier(fps, tier, mobile ? 1 : 3);
+      tier = clock.nextTier(fps, tier, mobile ? 1 : 3, floor);
       if (tier !== before) {
         resize();
-        try { sessionStorage.setItem("river-quality", String(tier)); } catch { /* optional */ }
+        try { sessionStorage.setItem("river-quality-v2", String(tier)); } catch { /* optional */ }
       }
     }
   };
@@ -643,6 +649,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       composer?.passes.forEach(p => p.dispose());
       composer?.dispose();
       if (!textures.has(foliage)) foliage?.dispose();
+      if (!textures.has(silhouettes)) silhouettes?.dispose();
       soil?.dispose();
       reflection.dispose();
       key.shadow.dispose();
