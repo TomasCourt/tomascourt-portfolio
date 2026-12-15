@@ -56,7 +56,8 @@ Para revisar la auditoría original, abrir **docs/recorrido/index.html** directa
 | `src/scene/layout.ts`, `river.ts` | Metros a lo largo del cauce, orillas, anchos, alturas y zonas reservadas. La coordenada s avanza de 0 a 2930. |
 | `src/scene/camera.ts`, `landmarks.ts` | Encuadres, puntos de interés, objetos interactivos y videos. |
 | `src/scene/main.ts`, `frameClock.ts` | Renderizado, presupuestos, ciclo de vida y liberación de recursos. |
-| `terrain.ts`, `terrain.worker.ts`, `vegetation.ts`, `treePack.ts`, `propPack.ts`, `meshPack.ts` en `src/scene/` | Mallas, transferencia de atributos, distribución, decodificación compartida y modelos empaquetados de Blender. |
+| `terrain.ts`, `terrain.worker.ts`, `vegetation.ts`, `wasmAssets.ts` en `src/scene/` | Mallas de terreno, dispersión ribereña, transferencia de atributos y puente con `public/wasm/river_assets.wasm`. |
+| `cpp/include/*.hpp`, `cpp/src/*.cpp`, `scripts/build-cpp.mjs` | Motor geométrico C++20 compilado a WebAssembly (`wasm32-wasi`): matemática exacta del río, botánica, arquitectura vernácula paramétrica, normales por ángulo de pliegue y oclusión ambiental (AO). |
 | `water.ts`, `sky.ts`, `atmosphere.ts`, `glow.ts`, `particles.ts` en `src/scene/` | Materiales, luz, clima, partículas y evolución de la hora del día. |
 
 Al añadir una parada, revisar el orden en el contenido y el anclaje `data-s` en HTML. Comprobar su posición y orilla en layout, el punto de interés y la zona de exclusión en landmarks, y el encuadre en los dos idiomas. La lista de proyectos distribuye los faroles según el total visible. Repetir las pruebas al cambiar el número de entradas. Si cambia un atributo del terreno, actualizar productor, transferencia, reconstrucción en main y comparación en el test.
@@ -146,8 +147,26 @@ Los siete frentes planificados quedaron implementados en la rama `codex/river-vi
 | 6 | Luz, ambiente y fauna | **Implementado.** Cóndor esculpido en cordillera, velero detallado con aparejo/velas/estela y gaviotas instanciadas en la costa; audio estéreo modulado por bioma (vertiente, cascadas, corriente y oleaje). |
 | 7 | Optimización y validación | **Implementado.** División de paquetes (`three-vendor` ~580 kB, `scene-packs` ~348 kB, `main` ~80 kB), atlas WebP/JPEG optimizados, `tsc --noEmit` limpio (`src/env.d.ts`) y verificación visual/métricas en `1440×900`, `768×1024`, `390×844` y `?view=read`. |
 
+## Rama experimental C++20 / WebAssembly (`exp/cpp-wasm-assets`)
+
+Para probar una metodología nativa tipo `.werkkzeug` / `manifold-3d` / `cesium-native` sin instalar herramientas C++ en Vercel, esta rama compila los generadores procedurales en C++20 mediante Zig `0.14.0` (`npm run build:cpp`) hacia dos salidas:
+
+- `public/wasm/river_assets.wasm` (`144.777` bytes crudos / `57.413` bytes = **56,1 KB gzip**), versionado en el repositorio para que `astro build` funcione en `< 1 s`.
+- `.cache/river_assets_test.exe`, binario nativo de pruebas (`cpp/tests/test_native.cpp`) que valida normales unitarias, orientación saliente, zócalos en pendiente y buffers finitos.
+
+### Comparativa A/B medida (`codex/river-visual-audit` vs. `exp/cpp-wasm-assets`)
+
+| Métrica medida | Base Blender + JS (`codex/river-visual-audit`) | Motor C++20 + Wasm (`exp/cpp-wasm-assets`) |
+| --- | --- | --- |
+| Paquete de activos geométricos | `scene-packs` JS `~348 KB` crudos (`treePack.ts` + `propPack.ts`) | **Eliminado** (`0 KB` JS) → `river_assets.wasm` **`56,1 KB` gzip** (`141,4 KB` crudo) |
+| Modelo arquitectónico y normales | Mallas horneadas desindexadas con `flatShading: true` | **Normales por pliegue (38°)**, caché de vértices, **retranqueo de ventanas** y **AO de 4 rayos por vértice** |
+| Viviendas en aldeas | 3 prototipos fijos sobre plataforma | **Paramétricas por semilla + pendiente del terreno** (zócalo adaptable y detalles variables) |
+| Paridad altimétrica río/terreno | TypeScript (`src/scene/river.ts`) | **C++ `double` verificado (`< 1e-4 m`)** en 200 muestras (`npm run test:river`) |
+| Telemetría escritorio (`1440×900`) | `#top`: `35` calls, `~345k` tri; `#job-tecton`: `80` calls, `666k` tri | `#top`: `37` calls, `377k` tri, `144 fps` (`p95 7 ms`); `#job-tecton`: `80` calls, `705k` tri; `3D 1053 ms`; `0` errores |
+| Telemetría móvil (`390×844`, `#job-didactate`) | `47` calls, `502k` tri, `DPR 1.0`, `0 px` overflow | `46` calls, `524k` tri, `DPR 1.0`, `25 fps`, `3D 1762 ms`, `0 px` overflow, `0` errores |
+
 ## Evidencia y límites
 
-- Node `24.24.0`, Astro `7.4.14` y Three.js `0.187.0`. La compilación estática genera `/` y `/en/` separando `three-vendor` (580 kB), `scene-packs` (348 kB), `terrain.worker` (154 kB) y el módulo principal de escena (80 kB) antes de compresión. Los atlas quedaron en `river-craft.webp` (103 kB), `river-silhouettes.webp` (91 kB con alfa), `river-leaves.webp` (624 kB con alfa) y `river-ground.jpg` (392 kB).
-- `npm run test:river` verifica `FrameClock`, 22 tandas transferidas en ambos perfiles, 10 modelos de bosque en transición `near/far/near` con impostores cruzados, 24 modelos de `propPack.ts`, uso máximo de índices del río, giro máximo y proyección en cuadro de todas las paradas en `360×800`, `390×844`, `430×932`, `16∶9` y `2.3`. En Playwright headless (`1440×900` y `390×844`) las paradas clave marcan `35–80` draw calls, `345k–666k` triángulos, piso adaptativo `Q1` en escritorio/móvil y `0` errores de consola/WebGL o desbordamiento horizontal.
+- Node `24.24.0`, Zig `0.14.0`, Astro `7.4.14` y Three.js `0.187.0`. La compilación estática genera `/` y `/en/` separando `three-vendor` (`577,8 KB` crudo / `140,7 KB` gzip), `terrain.worker` (`147,8 KB` crudo / `39,8 KB` gzip), `main` (`82,8 KB` crudo / `30,8 KB` gzip) y `river_assets.wasm` (`144,8 KB` crudo / `56,1 KB` gzip). Los atlas siguen en `river-craft.webp` (`103 kB`), `river-silhouettes.webp` (`91 kB`), `river-leaves.webp` (`624 kB`) y `river-ground.jpg` (`392 kB`).
+- `npm run build:cpp` + `npm run test:river` verifican el binario nativo en C++, la paridad altimétrica C++↔TS (`< 1e-4 m`), `FrameClock`, `22` tandas transferidas en `low`/`high`, `10` especies en transición `near/far/near`, `24` familias de props en C++ + variaciones con semilla y encuadre de todas las paradas en `360×800`, `390×844`, `430×932`, `16∶9` y `2.3`.
 - En compilación de producción vista en navegador (`1440×900`, `768×1024`, `390×844` y `?view=read`): `0` errores JS/WebGL, `0 px` de desborde horizontal, `24–67` llamadas de dibujado en movimiento, `CLS < 0,01` y rehidratación completa al regresar de `#contacto` a `#top`. Falta medición de campo en Safari de iPhone y Chrome en Android físico para confirmar LCP/INP reales.

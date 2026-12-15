@@ -63,7 +63,9 @@ try {
   const { terrainJobs, createTerrainMaterial } = await get("terrain");
   const { buildVegetation, scatter, groveDetail } = await get("vegetation");
   const { S } = await get("layout");
-  const { S_MIN } = await get("river");
+  const { S_MIN, heightAt, terrainZones } = await get("river");
+  const { initWasmAssets, SPECIMEN_KEYS, PROP_KEYS, wasmHeightAt, syncZonesToWasm, wasmProp } = await get("wasmAssets");
+  await initWasmAssets();
 
   // Canvas labels are irrelevant to projection. Avoid any real network requests.
   const ctx = {
@@ -88,6 +90,14 @@ try {
     })),
   };
   registerZones(data);
+  syncZonesToWasm(terrainZones());
+  for (let i = 0; i < 200; i++) {
+    const s = S_MIN + (i / 199) * (S.end - S_MIN + 200);
+    const v = ((i % 9) - 4) * 28;
+    const diff = Math.abs(wasmHeightAt(s, v) - heightAt(s, v));
+    assert.ok(diff < 1e-4, `C++ vs TS height parity mismatch at s=${s}, v=${v}: diff=${diff}`);
+  }
+  console.log("C++ vs TS height parity verified across 200 samples (< 1e-4 m)");
   globalThis.self = {};
   await get("terrain.worker");
   for (const quality of ["low", "high"]) {
@@ -148,9 +158,8 @@ try {
       }
     }
     const { makeGrove } = await get("vegetation");
-    const { treePack } = await get("treePack");
     const maps = {ground:new Texture(),leaves:new Texture(),silhouettes:new Texture()};
-    for (const key of Object.keys(treePack)) {
+    for (const key of SPECIMEN_KEYS) {
       const poses = new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
       const g = makeGrove([{key,poses,colors:new Float32Array([1,1,1])}],0);
       for (const x of [0,600,0]) {
@@ -167,16 +176,22 @@ try {
         });
       }
     }
-    console.log(quality,Object.keys(treePack).length,"specimens passed near/far/near");
-    const { propPack } = await get("propPack");
-    const { decodeSpecimen } = await get("meshPack");
-    for (const [key, encoded] of Object.entries(propPack)) {
-      const geom = decodeSpecimen(encoded);
+    console.log(quality, SPECIMEN_KEYS.length, "C++/Wasm specimens passed near/far/near");
+    for (const key of PROP_KEYS) {
+      const { geometry: geom, windows } = wasmProp(key, 0, 0, false);
       for (const a of Object.values(geom.attributes)) assert.ok(a.array.every(Number.isFinite), "non-finite prop " + key);
-      assert.ok(geom.index && geom.index.array.every(i => i < geom.attributes.position.count), "bad prop index " + key);
+      assert.ok(geom.attributes.normal && geom.attributes.position.count % 3 === 0, "bad non-indexed prop " + key);
+      if (key.startsWith("house_") || key.startsWith("station_") || key === "lighthouse_keeper") {
+        assert.ok(windows.length > 0, "missing windows on " + key);
+      }
       geom.dispose();
     }
-    console.log(quality, Object.keys(propPack).length, "Blender props verified");
+    for (const seed of [1, 2, 3]) {
+      const { geometry: hg } = wasmProp("house_valley", seed, 0.3, false);
+      assert.ok(hg.attributes.position.count > 0);
+      hg.dispose();
+    }
+    console.log(quality, PROP_KEYS.length, "C++/Wasm props verified");
     const { milestoneS, dockS, lanternS, screenS } = await get("layout");
     const stops = [
       ...milestones.map((m, i) => ({ label: `milestone:${m.title.es}`, s: milestoneS(i, milestones.length) })),

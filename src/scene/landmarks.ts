@@ -35,22 +35,17 @@ import { GlowField } from "./glow";
 import { dockS, dockSide, lanternS, milestoneS, S, screenS } from "./layout";
 import { rng, smoothstep } from "./math";
 import { WATERFALLS, addZone, frameAt, halfWidth, heightAt, riverDepth, waterLevel } from "./river";
-import { decodeSpecimen } from "./meshPack";
-import { propPack, propWindows, type PropKey } from "./propPack";
+import { wasmProp, type PropKey } from "./wasmAssets";
 import { labelTexture, signTexture } from "./textures";
 import { paint, rockGeometry } from "./vegetation";
 import { WaterLights } from "./water";
 
-function propGeometry(key: PropKey): BufferGeometry {
-  const raw = decodeSpecimen(propPack[key]);
-  const g = raw.index ? raw.toNonIndexed() : raw;
-  g.computeVertexNormals();
-  return g;
+function propGeometry(key: PropKey, seed = 0, slope = 0, indexed = false): BufferGeometry {
+  return wasmProp(key, seed, slope, indexed).geometry;
 }
 
-function addPropWindows(key: PropKey, m: Matrix4, windows: BufferGeometry[]) {
-  const list = propWindows[key];
-  if (!list) return;
+function addPropWindows(key: PropKey, m: Matrix4, windows: BufferGeometry[], seed = 0, slope = 0) {
+  const list = wasmProp(key, seed, slope, false).windows;
   for (const [x, y, z, w, h, rotY] of list) {
     windows.push(new PlaneGeometry(w, h).rotateY(rotY).translate(x, y, z).applyMatrix4(m));
   }
@@ -194,10 +189,10 @@ export class Landmarks {
     emissiveIntensity: 0.08,
   });
   private lanternMat = new MeshStandardMaterial({ color: "#f8dcae", emissive: "#ffae52", emissiveIntensity: 1.6, roughness: 0.6 });
-  private emblemMat = new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.55, emissive: "#4d3820", emissiveIntensity: 0.42 });
+  private emblemMat = new MeshStandardMaterial({ vertexColors: true, flatShading: false, roughness: 0.55, emissive: "#4d3820", emissiveIntensity: 0.42 });
   private glassMat = new MeshBasicMaterial({ color: new Color(2.4, 2.0, 1.3) });
-  private solid = new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.85 });
-  private instancedMat = new MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.85 });
+  private solid = new MeshStandardMaterial({ vertexColors: true, flatShading: false, roughness: 0.85 });
+  private instancedMat = new MeshStandardMaterial({ vertexColors: true, flatShading: false, roughness: 0.85 });
   private craftTex?: Texture;
   private flecks: Points[] = [];
   private markers: Mesh[] = [];
@@ -244,7 +239,10 @@ export class Landmarks {
              vec2 p = vCraftP.zy * w.x + vCraftP.xz * w.y + vCraftP.xy * w.z;
              vec2 uvC = abs(fract(p * 0.24 * 0.5) * 2.0 - 1.0);
              float sat = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b) - min(min(diffuseColor.r, diffuseColor.g), diffuseColor.b);
-             vec2 cell = sat < 0.09 ? vec2(0.0, 0.0) : (abs(vCraftN.y) > 0.6 ? vec2(0.0, 0.5) : vec2(0.5, 0.5));
+             float luma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
+             vec2 cell = (sat < 0.085 && luma < 0.42) ? vec2(0.0, 0.0)
+               : (sat < 0.14 && luma >= 0.42) ? vec2(0.5, 0.0)
+               : (abs(vCraftN.y) > 0.58 ? vec2(0.0, 0.5) : vec2(0.5, 0.5));
              vec3 texC = texture2D(uCraft, cell + 0.015 + uvC * 0.47).rgb;
              float nearFade = 1.0 - smoothstep(42.0, 125.0, length(vCraftP - cameraPosition));
              diffuseColor.rgb *= mix(vec3(1.0), 0.72 + texC * 0.52, nearFade * 0.65);`,
@@ -394,11 +392,16 @@ export class Landmarks {
     ];
     plots.forEach(([ds, dv, yawJitter], k) => {
       const hKey = HOUSE_KEYS[(i + k) % HOUSE_KEYS.length];
-      riverMatrix(s + ds, side * dv, ground - 0.15, M);
+      const hs = s + ds;
+      const hv = side * dv;
+      const h0 = heightAt(hs, hv);
+      const slope = Math.hypot(heightAt(hs + 2, hv) - h0, heightAt(hs, hv + 2) - h0) / 2;
+      const seed = 101 + i * 37 + k * 13;
+      riverMatrix(hs, hv, ground - 0.15, M);
       L.makeRotationY((side > 0 ? 0 : Math.PI) + yawJitter);
       const hm = new Matrix4().multiplyMatrices(M, L);
-      solid.push(propGeometry(hKey).applyMatrix4(hm));
-      addPropWindows(hKey, hm, windows);
+      solid.push(propGeometry(hKey, seed, slope, false).applyMatrix4(hm));
+      addPropWindows(hKey, hm, windows, seed, slope);
       // Low split-rail timber fence beside front yard
       L.makeTranslation(0, 0.35, -3.6);
       solid.push(paint(new BoxGeometry(3.6, 0.09, 0.09), "#694c34").applyMatrix4(L.clone().premultiply(hm)));
@@ -829,9 +832,9 @@ export class Landmarks {
     this.yacht.add(hull, new Mesh(sail, cloth), new Mesh(wake, wakeMat));
     this.yachtBeacon = new Vector3(0, -1000, 0);
     this.yachtBeaconIdx = this.glow.add(this.yachtBeacon, WARM, 2.2, 1.2, -1);
-    this.condor.add(new Mesh(propGeometry("condor").scale(1.3, 1.3, 1.3), this.solid));
+    this.condor.add(new Mesh(propGeometry("condor", 0, 0, true).scale(1.3, 1.3, 1.3), this.solid));
     const gullCount = this.quality === "low" ? 4 : 7;
-    const gullMesh = new InstancedMesh(propGeometry("seagull"), this.instancedMat, gullCount);
+    const gullMesh = new InstancedMesh(propGeometry("seagull", 0, 0, true), this.instancedMat, gullCount);
     gullMesh.frustumCulled = false;
     const coastF = frameAt(2790);
     this.gulls = { mesh: gullMesh, center: new Vector3(coastF.x, waterLevel(2790) + 18, coastF.z) };
