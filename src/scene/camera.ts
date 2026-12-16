@@ -36,7 +36,7 @@ const waterForCamera = (s: number) => {
 
 /** Height above the water, by place on the river. */
 const HEIGHT: ReadonlyArray<readonly [number, number]> = [
-  [0, 20], [110, 12], [220, 10.5], [560, 11.5], [700, 10.5], [1600, 10], [1900, 9], [2350, 11],
+  [0, 17], [110, 11], [168, 15], [212, 8.5], [293, 14], [340, 9], [424, 14], [484, 8.5], [560, 11.5], [700, 10.5], [1600, 10], [1700, 7], [1900, 9], [2100,6.8], [2350, 10], [2490,8.4],
   [2650, 14], [2800, 19], [2930, 24],
 ];
 const BACK = 38;
@@ -91,6 +91,7 @@ export class CameraRig {
     // view snap from one bank to the other where two neighbours' weights crossed.
     let wSum = 0;
     let miss = 1; // product of (1 - k): the combined pull stays below 1 and changes smoothly
+    let missPortrait = 1;
     let side = 0;
     this.poiMix.set(0, 0, 0);
     for (const p of this.pois) {
@@ -100,10 +101,15 @@ export class CameraRig {
       if (k <= 0) continue;
       wSum += k;
       miss *= 1 - k;
+      // In portrait, boost pull on approach and release smoothly as the boat passes abeam.
+      const ahead = 1 - smoothstep(p.s + 4, p.s + 42, s);
+      const kp = Math.min(0.95, k + (1 - k) * 0.85 * (1 - smoothstep(p.range * 0.45, p.range, d)) * ahead);
+      missPortrait *= 1 - kp;
       this.poiMix.addScaledVector(p.pos, k);
       side += p.side * k * (k / Math.max(p.strength, 0.01));
     }
     const w = 1 - miss;
+    const wPortrait = 1 - missPortrait;
 
     const coast = smoothstep(2570, 2770, s);
     const portrait = 1 - smoothstep(0.65, 1.3, this.camera.aspect);
@@ -130,7 +136,10 @@ export class CameraRig {
     const ahead = Math.max(camS + 32, s + 12);
     const fa = frameAt(ahead);
     this.target.set(fa.x, waterForCamera(ahead) + keyed(HEIGHT, s) * 0.42, fa.z);
-    if (wSum > 0) this.target.lerp(this.poiMix.multiplyScalar(1 / wSum), w);
+    if (wSum > 0) {
+      const pull = lerp(w, wPortrait, portrait * (1 - coast));
+      this.target.lerp(this.poiMix.multiplyScalar(1 / wSum), pull);
+    }
     // ease the gaze towards the wanted point so any remaining kink in the path is smoothed out
     if (!this.lookReady || reducedMotion) {
       this.look.copy(this.target);
@@ -156,6 +165,8 @@ export class CameraRig {
       yaw = yawH + delta * turn;
       pitch = lerp(pitchH, pitch, turn);
     }
+    // Keep the subject above the reading area in portrait.
+    pitch -= portrait * keyed([[0,0.08],[100,0.02],[600,0.1],[1660,0.065],[1940,0.15],[2580,0.12],[2730,0]],s);
     // Keep the lamp above the contact card, clear of the progress rail.
     const beacon = this.pois.find(p => p.s === S.mouth);
     if (coast && beacon) {

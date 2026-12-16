@@ -281,29 +281,15 @@ button {
 
 .rail {
   position: fixed;
-  right: 26px;
+  right: 8px;
   top: 22vh;
   height: 56vh;
   z-index: 15;
-  width: 2px;
+  width: 40px;
 }
 
-.rail__track {
-  position: absolute;
-  inset: 0;
-  background: rgba(255, 255, 255, 0.18);
-  border-radius: 2px;
-  overflow: hidden;
-}
-
-.rail__fill {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(to bottom, var(--accent-2), var(--accent));
-  transform: scaleY(0);
-  transform-origin: top;
-}
-
+.rail__track { width: 100%; height: 100%; fill: none; stroke: #ffffff60; stroke-width: 1.5; }
+#rail-fill { stroke: var(--accent); stroke-dasharray: 1; stroke-dashoffset: 1; }
 .rail__marks {
   list-style: none;
   margin: 0;
@@ -346,7 +332,7 @@ button {
   text-shadow: 0 1px 10px rgba(0, 0, 0, 0.6);
 }
 
-.rail:hover .rail__marks li span,
+.rail .rail__marks li:hover span,
 .rail__marks li.is-active span {
   opacity: 1;
 }
@@ -715,7 +701,7 @@ button {
 
 .job__bullets li {
   position: relative;
-  padding-left: 20px;
+  padding-left: 22px;
   font-size: 15.5px;
   line-height: 1.55;
   color: var(--ink-dim);
@@ -805,6 +791,7 @@ button {
   position: absolute;
   left: 14px;
   bottom: 12px;
+  z-index: 2;
   padding: 4px 10px;
   font-size: 11.5px;
   letter-spacing: 0.04em;
@@ -820,6 +807,7 @@ button {
   position: absolute;
   right: 12px;
   bottom: 12px;
+  z-index: 2;
   display: flex;
   gap: 6px;
 }
@@ -1088,13 +1076,13 @@ button {
 
 /* ----------------------------------------------------------- reveal */
 
-.reveal {
+.reveal-enabled .reveal {
   opacity: 0;
   transform: translateY(26px);
   transition: opacity 0.9s ease, transform 0.9s cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
-.reveal.is-visible {
+.reveal-enabled .reveal.is-visible {
   opacity: 1;
   transform: none;
 }
@@ -1226,6 +1214,9 @@ button {
     width: 100%;
     padding: 22px 22px 20px;
   }
+  .card.card--project {
+    padding: 0;
+  }
   .card--wide,
   .card--contact {
     padding: 26px 22px 24px;
@@ -1303,6 +1294,11 @@ body { background: linear-gradient(163deg, #293855, #ad7c72 46%, #24495b 75%, #1
 .chapters .reading-link { color: var(--accent); border-top: 1px solid var(--line); }
 .reading :is(#scene, .veil, .rail, .scroll-hint, .loader) { display: none; }
 .reading body { background: #131c2b; }
+.reading .topbar {
+  background: rgba(13, 18, 32, 0.9);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
 .reading .beat, .reading .beat[data-side] {
   min-height: 0; padding: 22px var(--gutter); justify-content: center;
 }
@@ -1334,3 +1330,67 @@ body { background: linear-gradient(163deg, #293855, #ad7c72 46%, #24495b 75%, #1
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+.river-cover, .river-cover img {
+  position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none;
+}
+.scene-ready .river-cover { visibility: hidden; transition: visibility 0s .75s; }
+.reading .river-cover, .no-webgl .river-cover, .reading #sound, #return-story,
+html:not(.scene-ready) #landscape, .no-webgl #landscape { display: none; }
+.landscape :is(.topbar,.rail,.veil,.skip,#story) { visibility: hidden; pointer-events: none; }
+.landscape #return-story { display: block; position: fixed; right: 20px; top: max(20px,env(safe-area-inset-top)); z-index: 40; }
+.chapters button, .expand {
+  font: inherit; text-align: left; cursor: pointer; background: none; border: 0; color: var(--accent);
+  border-radius: 8px; padding: 10px 14px; width: 100%; min-height: 44px;
+}
+.chapters button:hover, .expand:hover { background: #ffffff13; }
+#sound::after { content: "○"; float: right; }
+#sound[aria-pressed="true"]::after { content: "●"; }
+.expand { width: auto; padding-left: 0; font-size: .88rem; }
+.job__bullets--extra { margin-top: 10px; }
+.project__zoom {
+  display: block; width: 100%; height: 100%; padding: 0; margin: 0; border: 0;
+  background: transparent; cursor: zoom-in;
+}
+.project__media--logo .project__zoom { display: grid; place-items: center; }
+.project__pitch { margin-top: 14px; }
+.contact__return {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 18px; margin-bottom: 18px;
+}
+.contact__return .link { margin-top: 0; font-size: 13.5px; color: var(--ink-dim); border-bottom-color: rgba(255,255,255,.28); }
+.contact__return .link:hover { color: var(--accent); border-bottom-color: var(--accent); }
+.lightbox {
+  width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 24px;
+  border: 0; background: transparent; color: var(--ink);
+}
+.lightbox::backdrop { background: rgba(4, 6, 14, 0.88); backdrop-filter: blur(8px); }
+.lightbox[open] { display: grid; place-items: center; }
+.lightbox__frame {
+  position: relative; max-width: min(92vw, 1120px); max-height: 86vh;
+  display: grid; justify-items: center; gap: 12px;
+}
+.lightbox__frame img {
+  max-width: 100%; max-height: 76vh; width: auto; height: auto; object-fit: contain;
+  border-radius: 14px; background: #0b0f1a; box-shadow: 0 30px 90px rgba(0,0,0,.65);
+}
+.lightbox__meta { margin: 0; font-size: 13.5px; color: var(--ink-dim); text-align: center; }
+.lightbox__nav {
+  position: absolute; top: 45%; transform: translateY(-50%); width: 44px; height: 44px;
+  border: 1px solid rgba(255,255,255,.25); border-radius: 50%; background: rgba(11,15,26,.78);
+  color: var(--ink); font-size: 26px; line-height: 1; cursor: pointer; display: grid; place-items: center;
+}
+.lightbox__nav--prev { left: 12px; }
+.lightbox__nav--next { right: 12px; }
+.lightbox__nav[hidden] { display: none; }
+.card .kicker { display: flex; align-items: center; gap: .7em; }
+.card .kicker::before { content: ""; height: 1px; width: 1.7em; background: currentColor; transition: width .35s; }
+.card:is(:hover,:focus-within) .kicker::before { width: 2.6em; }
+.rail__marks li::after { content: ""; position: absolute; inset: -6px; }
+.rail:has(li:hover) li.is-active:not(:hover) span { opacity: 0; }
+@media(max-width:720px) {
+  .card--job, .card--project { font-size: .95rem; }
+  .card--project .project__media:not(.project__media--logo) { max-height: 24svh; }
+  .card--project .project__media--logo { height: 112px; }
+  .card--project .project__media--logo img { height: 84px; }
+}
+@media(prefers-reduced-motion:reduce) { .card .kicker::before { transition: none; } }

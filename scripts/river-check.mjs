@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync } from "n
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import ts from "typescript";
-import { PerspectiveCamera, TextureLoader } from "three";
+import { PerspectiveCamera, TextureLoader, Texture, Vector3 } from "three";
 
 const tmp = mkdtempSync(resolve(".river-check-"));
 try {
@@ -22,19 +22,54 @@ try {
   const get = name => import(pathToFileURL(join(tmp, name + ".mjs")).href);
   const { Landmarks, registerZones } = await get("landmarks");
   const { GlowField } = await get("glow");
-  const { WaterLights, createWaterMaterial } = await get("water");
+  const { WaterLights, createWaterMaterial, waterRange, buildRiver, buildSea } = await get("water");
   const { createAtmosphere, sampleAtmosphere } = await get("atmosphere");
   const { CameraRig } = await get("camera");
+  const { FrameClock } = await get("frameClock");
+  for (const hz of [30, 60, 90, 120, 144]) {
+    const clock = new FrameClock();
+    let frames = 0;
+    for (let tick = 0; tick < hz * 10; tick++) {
+      if (clock.due(tick * 1000 / hz, false, false)) frames++;
+    }
+    assert.equal(frames, 240, "idle cadence at " + hz + " Hz");
+    assert.ok(clock.due(10001, true, false));
+    assert.ok(clock.due(10002, false, true));
+    console.log(hz, "Hz idle", frames / 10, "fps");
+  }
+  for (const hz of [20, 30, 60]) {
+    const clock = new FrameClock();
+    let tier = 2;
+    for (let tick = 0; tick < hz * 10; tick++) {
+      const now = tick * 1000 / hz;
+      const active = now % 1500 < 850;
+      if (!clock.due(now, active, false)) continue;
+      const fps = clock.sample(now, active);
+      if (fps === undefined) continue;
+      assert.equal(Math.round(fps), hz, "idle time contaminated a sample");
+      tier = clock.nextTier(fps, tier, 3);
+    }
+    assert.equal(tier, hz === 20 ? 0 : hz === 30 ? 1 : 3);
+    console.log(hz, "fps in short gestures, final tier", tier);
+  }
+  const paused = new FrameClock();
+  for (let t = 0; t <= 800; t += 50) paused.sample(t, true);
+  paused.sample(850, false);
+  for (let t = 5000; t <= 5800; t += 50) assert.equal(paused.sample(t, true), undefined);
+  paused.reset();
+  assert.equal(paused.sample(5900, true), undefined);
+  for (let i = 0; i < 6; i++) assert.equal(paused.nextTier(60, 1, 1), 1);
   const { milestones, experience, visibleProjects, pitches } = await get("site");
   const { terrainJobs, createTerrainMaterial } = await get("terrain");
-  const { buildVegetation } = await get("vegetation");
+  const { buildVegetation, scatter, groveDetail } = await get("vegetation");
   const { S } = await get("layout");
   const { S_MIN } = await get("river");
 
   // Canvas labels are irrelevant to projection. Avoid any real network requests.
   const ctx = {
     createLinearGradient: () => ({ addColorStop() {} }),
-    fillRect() {}, strokeRect() {}, fillText() {}, measureText: () => ({ width: 10 })
+    fillRect() {}, strokeRect() {}, fillText() {}, measureText: () => ({ width: 10 }),
+    beginPath() {}, moveTo() {}, lineTo() {}, quadraticCurveTo() {}, closePath() {}, fill() {}, stroke() {},
   };
   globalThis.document = { createElement: () => ({ getContext: () => ctx }) };
   TextureLoader.prototype.load = () => {};
@@ -53,23 +88,106 @@ try {
     })),
   };
   registerZones(data);
+  globalThis.self = {};
+  await get("terrain.worker");
   for (const quality of ["low", "high"]) {
     const glow = new GlowField(1200), lights = new WaterLights();
     const landmarks = new Landmarks(data, glow, lights, quality);
     const water = createWaterMaterial(), atmosphere = createAtmosphere();
+    const river = buildRiver(water,quality);
+    const sea = buildSea(water,quality);
+    assert.ok(sea.geometry.attributes.position.array.every(Number.isFinite));
+    let maxRatio = 0;
+    for (let s=0; s<=S.end; s+=4) {
+      sampleAtmosphere(s,atmosphere);
+      waterRange(river,s,atmosphere.fogFar);
+      const {start,count} = river.geometry.drawRange;
+      assert.ok(start>=0 && count>0 && start+count<=river.geometry.index.count && count%3===0);
+      maxRatio = Math.max(maxRatio,count/river.geometry.index.count);
+    }
+    assert.ok(maxRatio<0.7);
+    console.log(quality,"max river index use", (100*maxRatio).toFixed(1)+"%");
     const lamp = landmarks.pois.find(p => p.s === S.mouth).pos;
-    for (const job of terrainJobs(createTerrainMaterial(), quality)) {
+    const jobs = terrainJobs(createTerrainMaterial(),quality);
+    const groves = [];
+    for (let a=S_MIN+30; a<2880; a+=420) groves.push([a,Math.min(2880,a+420)]);
+    const centers = [...jobs.map(j=>j.s), ...groves.map(([a,b])=>(a+b)/2)];
+    const waiting = new Set(centers);
+    assert.equal(waiting.size,centers.length,"duplicate job center");
+    let ended = false;
+    self.postMessage = (message, transfer) => {
+      if (!message) { ended=true; return; }
+      const result = structuredClone(message,{transfer});
+      assert.ok(waiting.delete(result.s));
+      if (result.grove) {
+        const band = groves.find(([a,b]) => (a+b)/2===result.s);
+        assert.deepEqual(result.grove,scatter(quality,...band));
+      } else {
+        const g = jobs.find(j=>j.s===result.s).build().geometry;
+        assert.deepEqual(result.arrays,[g.attributes.position.array,g.attributes.color.array,g.attributes.normal.array,g.index.array,g.attributes.aBiome.array]);
+      }
+    };
+    // The test shares the river module, so registerZones has already populated it.
+    self.onmessage({data:{quality,groves,centers,zones:[]}});
+    assert.ok(ended && !waiting.size);
+    console.log(quality, centers.length, "transferred terrain and vegetation batches match");
+    for (const job of jobs) {
       const mesh = job.build();
       for (const attr of Object.values(mesh.geometry.attributes)) assert.ok(attr.array.every(Number.isFinite));
     }
     for (let s = S_MIN + 30; s < 2880; s += 420) {
       const group = buildVegetation(quality, s, Math.min(s + 420, 2880));
-      for (const m of group.children) assert.ok(m.instanceMatrix.array.every(Number.isFinite));
+      for (const pos of [group.userData.s, group.userData.s+1300, group.userData.s]) {
+        groveDetail(group,pos,2);
+        for (const m of group.children) {
+          assert.ok(m.instanceMatrix.array.every(Number.isFinite));
+          if (pos === group.userData.s) assert.equal(m.geometry,m.userData.near);
+          else if (m.userData.small) assert.equal(m.visible,false);
+          else assert.equal(m.geometry,m.userData.far);
+        }
+      }
     }
-    for (const aspect of [390 / 844, 16 / 9, 2.3]) {
-      const camera = new PerspectiveCamera(aspect < 0.8 ? 68 : 55, aspect, 0.5, 7000);
+    const { makeGrove } = await get("vegetation");
+    const { treePack } = await get("treePack");
+    const maps = {ground:new Texture(),leaves:new Texture(),silhouettes:new Texture()};
+    for (const key of Object.keys(treePack)) {
+      const poses = new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
+      const g = makeGrove([{key,poses,colors:new Float32Array([1,1,1])}],0);
+      for (const x of [0,600,0]) {
+        groveDetail(g,x,2,new Vector3(x,0,0),maps);
+        assert.equal(g.children.reduce((sum,m)=>sum+m.count,0),1,"duplicate instance "+key);
+        assert.equal(g.children[1].count,x?0:1);
+        g.traverse(m=>{
+          if (!m.geometry) return;
+          const geom=m.geometry;
+          for (const a of Object.values(geom.attributes)) assert.ok(a.array.every(Number.isFinite));
+          if (geom.index) assert.ok(geom.index.array.every(i=>i<geom.attributes.position.count));
+          else assert.equal(geom.attributes.position.count%3,0);
+          if (m.name==="leaves") assert.equal(m.count,g.children[1].count);
+        });
+      }
+    }
+    console.log(quality,Object.keys(treePack).length,"specimens passed near/far/near");
+    const { propPack } = await get("propPack");
+    const { decodeSpecimen } = await get("meshPack");
+    for (const [key, encoded] of Object.entries(propPack)) {
+      const geom = decodeSpecimen(encoded);
+      for (const a of Object.values(geom.attributes)) assert.ok(a.array.every(Number.isFinite), "non-finite prop " + key);
+      assert.ok(geom.index && geom.index.array.every(i => i < geom.attributes.position.count), "bad prop index " + key);
+      geom.dispose();
+    }
+    console.log(quality, Object.keys(propPack).length, "Blender props verified");
+    const { milestoneS, dockS, lanternS, screenS } = await get("layout");
+    const stops = [
+      ...milestones.map((m, i) => ({ label: `milestone:${m.title.es}`, s: milestoneS(i, milestones.length) })),
+      ...experience.map((e, i) => ({ label: `job:${e.id}`, s: dockS(i) })),
+      ...visibleProjects.map((p, i) => ({ label: `project:${p.id}`, s: lanternS(i, visibleProjects.length) })),
+      ...pitches.map((p, i) => ({ label: `pitch:${p.id}`, s: screenS(i) })),
+    ];
+    for (const aspect of [360 / 800, 390 / 844, 430 / 932, 16 / 9, 2.3]) {
+      const camera = new PerspectiveCamera(aspect < 0.8 ? 68 : aspect < 1.2 ? 62 : 55, aspect, 0.5, 7000);
       const rig = new CameraRig(camera, landmarks.pois);
-      let previous, maxTurn = 0;
+      let previous, maxTurn = 0, maxTurnS = 0;
       for (let s = 0; s <= S.end; s += 2) {
         rig.jump(s);
         rig.update(s, 1 / 60, 0, true);
@@ -78,7 +196,10 @@ try {
         landmarks.update(1, camera.position, atmosphere, s, false);
         lights.update(water, camera.position, atmosphere.lamps);
         const dir = camera.getWorldDirection(lamp.clone());
-        if (previous) maxTurn = Math.max(maxTurn, dir.angleTo(previous));
+        if (previous) {
+          const turn = dir.angleTo(previous);
+          if (turn > maxTurn) { maxTurn = turn; maxTurnS = s; }
+        }
         previous = dir;
         assert.ok(camera.position.toArray().every(Number.isFinite));
         if (s === S.mouth || s === S.end) {
@@ -86,7 +207,25 @@ try {
           assert.ok(Math.abs(p.x) < 0.9 && p.y > 0.35 && p.y < 0.9 && Math.abs(p.z) < 1);
         }
       }
-      assert.ok(maxTurn < Math.PI / 18, "camera jump exceeds 10 degrees per 2 m");
+      for (const stop of stops) {
+        const poi = landmarks.pois.find((item) => Math.abs(item.s - stop.s) < 0.5);
+        assert.ok(poi, "missing POI for " + stop.label);
+        rig.jump(stop.s);
+        rig.update(stop.s, 1 / 60, 0, true);
+        camera.updateMatrixWorld();
+        const p = poi.pos.clone().project(camera);
+        const xPct = 50 * (1 + p.x);
+        const yPct = 50 * (1 - p.y);
+        assert.ok(Math.abs(p.z) < 1, `${stop.label} behind camera at aspect ${aspect.toFixed(2)}`);
+        if (aspect < 0.6) {
+          assert.ok(xPct >= 15 && xPct <= 85 && yPct >= 10 && yPct <= 60,
+            `${stop.label} portrait out of frame (${xPct.toFixed(1)}%, ${yPct.toFixed(1)}%) at aspect ${aspect.toFixed(2)}`);
+        } else if (Math.abs(aspect - 16 / 9) < 0.05) {
+          assert.ok(xPct >= 15 && xPct <= 88,
+            `${stop.label} desktop out of frame (${xPct.toFixed(1)}%, ${yPct.toFixed(1)}%)`);
+        }
+      }
+      assert.ok(maxTurn < Math.PI / 18, `camera jump exceeds 10 degrees per 2 m (${(maxTurn * 180 / Math.PI).toFixed(2)}° at s=${maxTurnS}, aspect=${aspect.toFixed(2)})`);
       console.log(quality, aspect.toFixed(2), "max turn", (maxTurn * 180 / Math.PI).toFixed(2));
     }
     landmarks.dispose();

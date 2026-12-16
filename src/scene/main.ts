@@ -10,9 +10,9 @@ import {
   Raycaster,
   Scene,
   SRGBColorSpace,
-  Vector2,
-  WebGLRenderer,
-  Group, Mesh, Texture, Material, WebGLRenderTarget, HalfFloatType, BufferGeometry, BufferAttribute,
+  Vector2, Vector3, Frustum, Matrix4,
+  WebGLRenderer, TextureLoader,
+  InstancedMesh, PCFShadowMap, Group, Mesh, Texture, Material, WebGLRenderTarget, HalfFloatType, BufferGeometry, BufferAttribute,
 } from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
@@ -20,15 +20,16 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { createAtmosphere, sampleAtmosphere } from "./atmosphere";
 import { CameraRig } from "./camera";
+import { FrameClock } from "./frameClock";
 import { GlowField } from "./glow";
-import { Landmarks, registerZones, type PickType, type SceneData } from "./landmarks";
+import { Landmarks, lighthouseV, registerZones, type PickType, type SceneData } from "./landmarks";
 import { Particles } from "./particles";
 import { createSky, updateSky } from "./sky";
-import { terrainJobs, createTerrainMaterial, type Quality } from "./terrain";
-import { S_MIN, terrainZones } from "./river";
+import { textureTerrain, terrainJobs, createTerrainMaterial, type Quality } from "./terrain";
+import { S_MIN, terrainZones, frameAt, waterLevel } from "./river";
 import { fontsReady } from "./textures";
-import { buildVegetation } from "./vegetation";
-import { buildRiver, buildSea, createWaterMaterial, updateWaterMaterial, WaterLights } from "./water";
+import { type ForestMaps, buildVegetation, makeGrove, groveDetail, breeze } from "./vegetation";
+import { waterRange, buildRiver, buildSea, createWaterMaterial, updateWaterMaterial, WaterLights } from "./water";
 
 export interface SceneOptions {
   canvas: HTMLCanvasElement;
@@ -56,17 +57,18 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const { canvas, data } = opts;
   const quality = detectQuality();
   const mobile = quality === "low";
+  const floor = mobile ? 0 : 1;
   let tier = mobile ? 1 : window.devicePixelRatio > 1.5 ? 3 : 2;
   try {
-    const saved = sessionStorage.getItem("river-quality");
-    if (saved && /^[0-3]$/.test(saved)) tier = Math.min(tier, Number(saved));
+    const saved = sessionStorage.getItem("river-quality-v2");
+    if (saved && /^[0-3]$/.test(saved)) tier = Math.max(floor, Math.min(tier, Number(saved)));
   } catch { /* storage may be blocked */ }
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const progress = (p: number) => opts.onProgress?.(p);
 
   const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "default" });
   const limit = (inMotion: boolean) => {
-    const pixels = [440000, 820000, 1760000, 2900000][tier] * (inMotion ? 0.78 : 1);
+    const pixels = [480000, 960000, 1840000, 3000000][tier] * (inMotion ? 0.82 : 1);
     return Math.min(window.devicePixelRatio || 1, [1, 1.25, 1.5, 2][tier],
       Math.sqrt(pixels / Math.max(1, innerWidth * innerHeight)));
   };
@@ -89,6 +91,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const queue: { s: number; build: () => Mesh | Group }[] = [...terrain];
   let worker: Worker | undefined;
   let workerTimeout = 0;
+  const groves: [number,number][] = [];
   const pending = new Set<number>();
   const stopWorker = () => {
     clearTimeout(workerTimeout);
@@ -98,7 +101,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   };
   const startWorker = () => {
     if (typeof Worker === "undefined") return;
-    const centers = queue.filter(j => terrain.some(t => t === j)).map(j => j.s).reverse();
+    const centers = queue.map(j => j.s).reverse();
     // A failed worker leaves every unfinished job available for local execution.
     if (!centers.length) return;
     try {
@@ -111,27 +114,36 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
         if (!pending.delete(s)) return;
         const index = queue.findIndex(j => j.s === s);
         if (index < 0) return;
+        if (data.grove) {
+          queue.splice(index, 1);
+          ground.add(makeGrove(data.grove,s));
+          invalid = true;
+          return;
+        }
         const g = new BufferGeometry();
         for (const [i, name] of ["position", "color", "normal"].entries()) {
           g.setAttribute(name, new BufferAttribute(arrays[i], 3));
         }
         g.setIndex(new BufferAttribute(arrays[3], 1));
+        g.setAttribute("aBiome",new BufferAttribute(arrays[4],3));
         g.computeBoundingSphere();
         const mesh = new Mesh(g, terrainMaterial);
         mesh.matrixAutoUpdate = false;
+        mesh.receiveShadow = true;
         mesh.userData.s = s;
         queue.splice(index, 1);
         ground.add(mesh);
         invalid = true;
       };
-      workerTimeout = window.setTimeout(stopWorker, 5000);
-      worker.postMessage({ centers, quality, zones: terrainZones() });
+      workerTimeout = window.setTimeout(stopWorker, 12000);
+      worker.postMessage({ centers, groves, quality, zones: terrainZones() });
     } catch {
       stopWorker();
     }
   };
   for (let start = S_MIN + 30; start < 2880; start += 420) {
     const end = Math.min(2880, start + 420);
+    groves.push([start,end]);
     queue.push({ s: (start + end) / 2, build: () => buildVegetation(quality, start, end) });
   }
   function prepare(s: number, initial = false) {
@@ -151,8 +163,11 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   progress(0.1);
   await nextFrame();
   const water = createWaterMaterial();
-  scene.add(buildRiver(water, quality));
-  const sea = buildSea(water);
+  const river = buildRiver(water, quality);
+  scene.add(river);
+  const sea = buildSea(water,quality);
+  const shore = frameAt(2735);
+  water.uniforms.uShore.value.set(shore.x+shore.rx*(lighthouseV()+6),shore.z+shore.rz*(lighthouseV()+6));
   scene.add(sea);
   prepare(opts.getTargetS(), true);
   await fonts;
@@ -161,8 +176,35 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
 
   const glow = new GlowField(1200);
   const lights = new WaterLights();
-  const landmarks = new Landmarks(data, glow, lights, quality);
+  let invalid = true;
+  const invalidate = () => { invalid = true; };
+  const maps: ForestMaps = {};
+  const soil = textureTerrain(terrainMaterial,() => { maps.ground=soil; invalidate(); });
+  const foliage = new TextureLoader().load("/media/river-leaves.webp", t => {
+    t.colorSpace=SRGBColorSpace;
+    maps.leaves=t;
+    invalidate();
+  });
+  const silhouettes = new TextureLoader().load("/media/river-silhouettes.webp", t => {
+    t.colorSpace = SRGBColorSpace;
+    maps.silhouettes = t;
+    invalidate();
+  });
+  const landmarks = new Landmarks(data, glow, lights, quality, invalidate);
   scene.add(landmarks.group);
+  landmarks.group.traverse(o => {
+    if (o instanceof Mesh && !o.material.transparent && !(o instanceof InstancedMesh)) {
+      o.layers.enable(1);
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+  const reflection = new WebGLRenderTarget(1,1);
+  const reflected = new PerspectiveCamera();
+  reflected.layers.set(1);
+  const aim = new Vector3();
+  let reflectedAt = -Infinity, reflectedS = -Infinity;
+  let waterSpeed = 0, oldS = opts.getTargetS();
   scene.add(glow.points);
   const particles = new Particles(quality);
   scene.add(particles.group);
@@ -170,20 +212,38 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   scene.add(sky);
 
   const key = new DirectionalLight(0xffffff, 2);
+  key.layers.enable(1);
   scene.add(key, key.target);
+  // Only nearby casters enter the sun pass. Snap its origin to avoid crawl.
+  renderer.shadowMap.enabled = !mobile;
+  renderer.shadowMap.type = PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  key.shadow.mapSize.setScalar(tier === 3 ? 1024 : 512);
+  Object.assign(key.shadow.camera,{left:-76,right:76,top:76,bottom:-76,near:1,far:850});
+  key.shadow.camera.updateProjectionMatrix();
+  key.shadow.normalBias = 0.17;
+  key.shadow.bias = -0.00035;
+  key.shadow.intensity = 0.47;
+  let shadowTime = -Infinity;
+  let shadowS = -Infinity;
   const hemi = new HemisphereLight(0xffffff, 0x444444, 1);
   scene.add(hemi);
+  hemi.layers.enable(1);
   progress(0.9);
 
   let composer: EffectComposer | null = null;
   let bloom: UnrealBloomPass | null = null;
-  if (!mobile && tier >= 2 && renderer.capabilities.maxSamples >= 2 && renderer.extensions.has("EXT_color_buffer_float")) {
+  const canBloom = !mobile && renderer.capabilities.maxSamples >= 2 && renderer.extensions.has("EXT_color_buffer_float");
+  const bloomRatio = () => Math.min(dpr, Math.sqrt(1250000 / Math.max(1,innerWidth*innerHeight)));
+  function initBloom() {
     const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: 2 });
     composer = new EffectComposer(renderer, target);
     composer.addPass(new RenderPass(scene, camera));
     bloom = new UnrealBloomPass(new Vector2(window.innerWidth, window.innerHeight), 0.5, 0.55, 0.86);
     composer.addPass(bloom);
     composer.addPass(new OutputPass());
+    composer.setPixelRatio(bloomRatio());
+    composer.setSize(innerWidth,innerHeight);
   }
 
   const rig = new CameraRig(camera, landmarks.pois);
@@ -200,7 +260,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     renderer.setPixelRatio(dpr);
     renderer.setSize(w, h, false);
     composer?.setSize(w, h);
-    composer?.setPixelRatio(dpr);
+    composer?.setPixelRatio(bloomRatio());
   };
   resize();
   window.addEventListener("resize", resize);
@@ -244,12 +304,13 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   let last = performance.now();
   let time = 0;
   let changed = -Infinity, previous = NaN, lastResize = -Infinity;
-  let sampleMs = 0, frames = 0, stable = 0, ready = false;
-  let invalid = true;
+  let ready = false;
+  const clock = new FrameClock();
   let lost = false;
   const onLoss = (event: Event) => {
     event.preventDefault();
     lost = true;
+    clock.reset();
     landmarks.pauseAll();
     document.documentElement.classList.add("no-webgl");
   };
@@ -263,9 +324,45 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   canvas.addEventListener("webglcontextrestored", onRestore);
   const player = document.querySelector<HTMLDialogElement>("#player");
   const stats = new URLSearchParams(location.search).has("riverStats");
+  const panel = stats ? document.createElement("div") : null;
+  const observers: PerformanceObserver[] = [];
+  const timings: number[] = [];
+  const history: number[] = [];
+  let peakCalls = 0;
+  let tour: {fps:number; p95:number; peakCalls:number} | undefined;
+  const benchmarking = stats && !reduced && new URLSearchParams(location.search).has("riverTour");
+  let first = 0, lastReport = 0, lcp = 0, eventMax = 0, cls = 0, shiftStart = -Infinity, lastShift = -Infinity, shifts = 0;
+  if (panel) {
+    panel.style.cssText = "position:fixed;left:8px;bottom:8px;z-index:99;padding:7px 10px;color:white;background:#081120df;font:11px/1.5 monospace;white-space:pre;pointer-events:none";
+    panel.setAttribute("aria-hidden","true");
+    document.body.append(panel);
+    if (typeof PerformanceObserver !== "undefined") {
+      for (const type of ["largest-contentful-paint","layout-shift","event"]) {
+        if (!PerformanceObserver.supportedEntryTypes?.includes(type)) continue;
+        const observer = new PerformanceObserver(list => {
+          for (const entry of list.getEntries()) {
+            if (type==="largest-contentful-paint") lcp = entry.startTime;
+            if (type==="event") eventMax = Math.max(eventMax,entry.duration);
+            if (type==="layout-shift") {
+              const shift = entry as PerformanceEntry & {hadRecentInput:boolean; value:number};
+              if (shift.hadRecentInput) continue;
+              if (entry.startTime-lastShift >= 1000 || entry.startTime-shiftStart >= 5000) {
+                shifts=0;
+                shiftStart=entry.startTime;
+              }
+              lastShift=entry.startTime;
+              shifts+=shift.value;
+              cls=Math.max(cls,shifts);
+            }
+          }
+        });
+        observer.observe({type,buffered:true});
+        observers.push(observer);
+      }
+    }
+  }
   renderer.info.autoReset = false;
   const buffer = new Vector2();
-  const invalidate = () => { invalid = true; };
   window.addEventListener("resize", invalidate);
   let watching = false;
   const frame = (now: number) => {
@@ -278,15 +375,15 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     const active = now - changed < 850 || Math.abs(target - rig.s) > 0.12 || (!reduced && time < 3.3);
     if (player?.open) {
       if (!watching) landmarks.pauseAll();
+      clock.reset();
       watching = true;
       last = now;
       return;
     }
     if (watching) { watching = false; invalid = true; }
-    if (!invalid && !queue.length) {
-      if (reduced && !hoverDirty && Math.abs(target - rig.s) < 0.01) return;
-      if (!active && elapsed < 1000 / 24 - 1) return;
-    }
+    const force = invalid || queue.length > 0;
+    if (!force && reduced && !hoverDirty && Math.abs(target - rig.s) < 0.01) return;
+    if (!clock.due(now, active, force)) return;
     invalid = false;
     if (!reduced && moving !== active && now - lastResize > 1000) {
       moving = active;
@@ -300,9 +397,51 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     rig.update(target, dt, time, reduced);
     if (ready && queue.length) prepare(rig.s);
     // Fog hides the boundaries of these coarse visibility bands.
-    for (const chunk of ground.children) {
+    breeze.value = time;
+    for (let i = ground.children.length - 1; i >= 0; i--) {
+      const chunk = ground.children[i];
       const center = chunk.userData.s ?? chunk.children[0]?.userData.s;
-      chunk.visible = center == null || Math.abs(center - rig.s) < 1480;
+      const distance = Math.abs(center - rig.s);
+      const show = distance < 1470;
+      if (show) {
+        if (chunk.userData.resident === false) {
+          if (chunk.name === "vegetation" && chunk.userData.grove) {
+            const rebuilt = makeGrove(chunk.userData.grove, center);
+            ground.remove(chunk);
+            ground.add(rebuilt);
+            rebuilt.userData.resident = true;
+            groveDetail(rebuilt, rig.s, tier, camera.position, maps);
+            continue;
+          }
+          const job = terrain.find((j) => j.s === center);
+          if (job) {
+            const rebuilt = job.build();
+            ground.remove(chunk);
+            ground.add(rebuilt);
+            rebuilt.userData.resident = true;
+            continue;
+          }
+        }
+        chunk.visible = true;
+        chunk.userData.resident = true;
+        if (chunk.name === "vegetation") groveDetail(chunk as Group,rig.s,tier,camera.position,maps);
+      } else {
+        chunk.visible = false;
+        if (distance > 1670 && chunk.userData.resident) {
+          // Release GPU buffers. CPU arrays are reusable on reverse navigation.
+          chunk.userData.resident = false;
+          chunk.traverse(o => {
+            if (!(o instanceof Mesh)) return;
+            o.geometry.dispose();
+            o.userData.near?.dispose();
+            o.userData.far?.dispose();
+            if (o instanceof InstancedMesh) o.dispose();
+            if (chunk.name === "vegetation" && o.material) {
+              for (const m of [o.material].flat()) m.dispose();
+            }
+          });
+        }
+      }
     }
     sea.visible = rig.s > 1520;
     sampleAtmosphere(rig.s, atmo);
@@ -311,11 +450,21 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     fog.color.copy(atmo.fog);
     fog.near = atmo.fogNear;
     fog.far = atmo.fogFar;
+    waterRange(river,rig.s,fog.far);
     renderer.toneMappingExposure = atmo.exposure;
     key.color.copy(atmo.lightColor);
     key.intensity = atmo.lightI;
-    key.position.copy(camera.position).addScaledVector(atmo.lightDir, 400);
-    key.target.position.copy(camera.position);
+    const sun = !mobile && tier >= 2 && atmo.night < 0.42;
+    const switched = key.castShadow !== sun;
+    key.castShadow = sun;
+    if (sun && (switched || force || now - shadowTime > 100 || Math.abs(rig.s - shadowS) > 8)) {
+      shadowTime = now;
+      shadowS = rig.s;
+      camera.getWorldDirection(key.target.position).multiplyScalar(36).add(camera.position).round();
+      renderer.shadowMap.needsUpdate = true;
+    }
+    if (!sun) key.target.position.copy(camera.position);
+    key.position.copy(key.target.position).addScaledVector(atmo.lightDir,400);
     hemi.color.copy(atmo.hemiSky);
     hemi.groundColor.copy(atmo.hemiGround);
     hemi.intensity = atmo.hemiI;
@@ -325,8 +474,50 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     lights.update(water, camera.position, atmo.lamps, [1, 3, 5, 8][tier]);
     landmarks.update(time, camera.position, atmo, rig.s, !reduced && tier > 0);
     const bufferH = renderer.getDrawingBufferSize(buffer).y;
+    const boat = frameAt(rig.s - 38);
+    const u = water.uniforms;
+    u.uBoat.value.set(camera.position.x,camera.position.z);
+    u.uAxis.value.set(boat.tx,boat.tz);
+    waterSpeed += (Math.min(1, Math.abs(rig.s-oldS)/Math.max(0.01,dt*28))-waterSpeed)*Math.min(1,dt*5);
+    oldS = rig.s;
+    u.uWake.value = reduced || rig.s < 110 || rig.s > 2690 ? 0 : waterSpeed;
+    const mirror = !lost && tier >= 2 && !mobile && rig.s > 585;
+    u.uReflect.value = mirror ? 1 : 0;
+    if (mirror && (force || now-reflectedAt > 65 || Math.abs(reflectedS-rig.s)>4)) {
+      reflectedAt = now;
+      reflectedS = rig.s;
+      const plane = waterLevel(Math.min(2690,rig.s));
+      const factor = tier === 3 ? 0.42 : 0.26;
+      reflection.setSize(Math.max(1,Math.round(buffer.x*factor)),Math.max(1,Math.round(bufferH*factor)));
+      reflected.position.copy(camera.position);
+      reflected.position.y = 2*plane - camera.position.y;
+      camera.getWorldDirection(aim);
+      aim.y *= -1;
+      reflected.lookAt(aim.add(reflected.position));
+      reflected.projectionMatrix.copy(camera.projectionMatrix);
+      reflected.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+      reflected.updateMatrixWorld();
+      u.uMirrorVP.value.multiplyMatrices(reflected.projectionMatrix,reflected.matrixWorldInverse);
+      const redraw = renderer.shadowMap.needsUpdate;
+      renderer.shadowMap.needsUpdate = false;
+      const alpha = renderer.getClearAlpha();
+      renderer.setClearAlpha(0);
+      renderer.setRenderTarget(reflection);
+      renderer.render(scene,reflected);
+      renderer.setRenderTarget(null);
+      renderer.setClearAlpha(alpha);
+      renderer.shadowMap.needsUpdate = redraw;
+      u.uMirror.value = reflection.texture;
+    }
     glow.update(time, 0.35 + 0.75 * atmo.lamps, bufferH, camera.fov);
     particles.update(time, bufferH / 2 / Math.tan((camera.fov * Math.PI) / 360), atmo.lamps, rig.s);
+    if (!composer && canBloom && tier >= 2 && atmo.lamps > 0.01) initBloom();
+    if (composer && (atmo.lamps === 0 || tier < 2)) {
+      composer.passes.forEach(p => p.dispose());
+      composer.dispose();
+      composer = null;
+      bloom = null;
+    }
     if (bloom) bloom.strength = 0.42 + 0.35 * atmo.night;
 
     if (hoverDirty && lastEvent) {
@@ -341,42 +532,61 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     } else renderer.render(scene, camera);
     if (!ready) {
       ready = true;
+      first = Math.round(performance.now());
       performance.mark("river:first-frame");
       startWorker();
       progress(1);
     }
-    // Ignore idle throttling, loading and time spent in background tabs.
-    if (!active || queue.length || elapsed > 350 || reduced) {
-      sampleMs = frames = stable = 0;
+    if (panel) {
+      if (active && !force && !reduced && elapsed > 0) {
+        timings.push(elapsed);
+        if (benchmarking && now-first<61000) {
+          history.push(elapsed);
+          peakCalls = Math.max(peakCalls,renderer.info.render.calls);
+        }
+      }
+      if (now-lastReport >= 750 || !lastReport || reduced) {
+        lastReport = now;
+        timings.sort((a,b)=>a-b);
+        const fps = timings.length ? Math.round(1000*timings.length/timings.reduce((a,b)=>a+b,0)) : null;
+        const p95 = timings.length ? Math.round(timings[Math.ceil(timings.length*.95)-1]) : null;
+        if (history.length && now-first>=61000 && canvas.dataset.tour==="finished") {
+          history.sort((a,b)=>a-b);
+          tour = {
+            fps:Math.round(1000*history.length/history.reduce((a,b)=>a+b,0)),
+            p95:Math.round(history[Math.ceil(history.length*.95)-1]), peakCalls
+          };
+          history.length = 0;
+        }
+        timings.length = 0;
+        const {render,memory} = renderer.info;
+        const s = Math.round(rig.s);
+        canvas.dataset.stats = JSON.stringify({fps,p95,tier,dpr,s,first,lcp,cls,eventMax,tour,...render,...memory});
+        panel.textContent = [
+          `s ${s} · Q${tier} · DPR ${dpr.toFixed(2)} · ${fps??"–"} fps · p95 ${p95??"–"} ms`,
+          `${render.calls} calls · ${Math.round(render.triangles/1000)}k tri · ${memory.geometries} geo · ${memory.textures} tex`,
+          `3D ${first} ms · LCP ${Math.round(lcp)||"–"} · CLS ${cls.toFixed(3)} · event max ${eventMax||"–"}`
+        ].join("\n") + (tour ? `\nΣ ${tour.fps} fps · p95 ${tour.p95} ms · max ${tour.peakCalls} calls` : "");
+      }
+    }
+    if (force || reduced || now - first < 2200) {
+      clock.reset();
       return;
     }
-    sampleMs += elapsed;
-    frames++;
-    if (sampleMs >= 900) {
-      const fps = 1000 * frames / sampleMs;
-      if (stats) canvas.dataset.stats = JSON.stringify({
-        fps: Math.round(fps), tier, dpr, s: Math.round(rig.s), ...renderer.info.render, ...renderer.info.memory
-      });
+    const fps = clock.sample(now, active);
+    if (fps !== undefined) {
       const before = tier;
-      if (fps < (tier > 1 ? 42 : 27)) {
-        tier = Math.max(0, tier - 1);
-        stable = 0;
-      } else if (fps > 55) {
-        if (++stable >= 6) {
-          tier = Math.min(mobile ? 1 : 3, tier + 1);
-          stable = 0;
-        }
-      } else stable = 0;
+      tier = clock.nextTier(fps, tier, mobile ? 1 : 3, floor);
       if (tier !== before) {
         resize();
-        try { sessionStorage.setItem("river-quality", String(tier)); } catch { /* optional */ }
+        try { sessionStorage.setItem("river-quality-v2", String(tier)); } catch { /* optional */ }
       }
-      sampleMs = frames = 0;
     }
   };
 
   const onVisibility = () => {
     if (document.hidden) {
+      clock.reset();
       cancelAnimationFrame(raf);
       landmarks.pauseAll();
     } else {
@@ -390,7 +600,20 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   if (import.meta.env.DEV) (window as unknown as { __camera: PerspectiveCamera }).__camera = camera;
 
   rig.jump(opts.getTargetS());
-  frame(performance.now());
+  rig.update(rig.s, 0, 0, reduced);
+  camera.updateMatrixWorld();
+  // Compile just the initial frustum, under the static cover.
+  if (renderer.extensions.has("KHR_parallel_shader_compile")) {
+    const frustum = new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    const nearby = new Group();
+    scene.traverseVisible(o => {
+      if (o instanceof Mesh && frustum.intersectsObject(o)) nearby.children.push(o);
+    });
+    await renderer.compileAsync(nearby, camera, scene).catch(() => {});
+    nearby.children.length = 0;
+  }
+  last = performance.now();
+  frame(last);
   return {
     jump: (s: number) => rig.jump(s),
     dispose() {
@@ -404,12 +627,16 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       canvas.removeEventListener("webglcontextlost", onLoss);
       canvas.removeEventListener("webglcontextrestored", onRestore);
       stopWorker();
+      panel?.remove();
+      observers.forEach(observer => observer.disconnect());
       landmarks.dispose();
       const materials = new Set<Material>();
       const textures = new Set<Texture>();
       scene.traverse(obj => {
         const mesh = obj as Mesh;
         mesh.geometry?.dispose();
+        mesh.userData.near?.dispose();
+        mesh.userData.far?.dispose();
         if ("isInstancedMesh" in obj && "dispose" in obj && typeof obj.dispose === "function") obj.dispose();
         if (mesh.material) for (const m of [mesh.material].flat()) materials.add(m);
       });
@@ -421,6 +648,11 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       water.uniforms.uRipples.value.dispose();
       composer?.passes.forEach(p => p.dispose());
       composer?.dispose();
+      if (!textures.has(foliage)) foliage?.dispose();
+      if (!textures.has(silhouettes)) silhouettes?.dispose();
+      soil?.dispose();
+      reflection.dispose();
+      key.shadow.dispose();
       renderer.dispose();
     },
   };

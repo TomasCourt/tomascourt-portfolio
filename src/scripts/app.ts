@@ -1,6 +1,7 @@
 // Page behaviour: maps scroll position to a place on the river, smooth scrolling, navigation,
 // the pitch player, and starting the 3D scene (loaded after the text is already usable).
 
+import { riverAudio } from "./riverAudio";
 import Lenis from "lenis";
 import "lenis/dist/lenis.css";
 import type { PickType, SceneData } from "../scene/landmarks";
@@ -23,7 +24,8 @@ export function boot() {
     mode.textContent = mode.dataset.river!;
   }
   mode.addEventListener("click", () => {
-    mode.href = location.pathname + (reading ? "" : "?view=read") + location.hash;
+    const current = storyAnchor();
+    mode.href = location.pathname + (reading ? "" : "?view=read") + current;
   });
   document.addEventListener("click", event => {
     if (!chapters.contains(event.target as Node) || (event.target as Element).closest("a")) chapters.open = false;
@@ -73,12 +75,15 @@ export function boot() {
 
   // ---------------------------------------------------------------------------
   // smooth scrolling
-  const lenis = reduced ? null : new Lenis({ lerp: 0.085, wheelMultiplier: 0.85, touchMultiplier: 1.3, autoRaf: true });
+  const tour = !reduced && new URLSearchParams(location.search).has("riverTour");
+  const lenis = reduced || tour ? null : new Lenis({ lerp: 0.085, wheelMultiplier: 0.85, touchMultiplier: 1.3, autoRaf: true });
 
   const scrollToEl = (el: Element | null) => {
     if (!el) return;
     const target = el as HTMLElement;
     const y = target.id === "top" ? 0 : clamp(sectionCenter(target), 0, maxScroll);
+    target.tabIndex = -1;
+    target.focus({preventScroll:true});
     if (lenis) {
       const dist = Math.abs(y - window.scrollY);
       lenis.scrollTo(y, { duration: clamp(dist / 6300, 0.35, 1.05) });
@@ -92,7 +97,7 @@ export function boot() {
       if (!href?.startsWith("#")) return;
       e.preventDefault();
       scrollToEl(document.querySelector(href));
-      history.replaceState(null, "", href === "#top" ? location.pathname : href);
+      history.replaceState(null, "", href === "#top" ? location.href.split("#")[0] : href);
     });
   });
 
@@ -101,25 +106,37 @@ export function boot() {
   const fill = document.getElementById("rail-fill");
   const marks = Array.from(document.querySelectorAll<HTMLLIElement>(".rail__marks li"));
   const navLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>(".nav a"));
+  const curve = (t: number) => 20 + 8*Math.sin(16*t) + 4*Math.sin(29*t);
+  const path = Array.from({length:101}, (_,i) => (i ? "L" : "M") + curve(i/100).toFixed(2) + " " + i*4).join(" ");
+  fill?.setAttribute("d", path);
+  document.getElementById("rail-base")?.setAttribute("d",path);
   function layoutRail() {
     for (const m of marks) {
       const el = document.querySelector<HTMLElement>(m.dataset.target!);
       if (!el) continue;
       const y = clamp(sectionCenter(el), 0, maxScroll);
       m.style.top = `${(y / maxScroll) * 100}%`;
+      m.style.left = (curve(y/maxScroll)*2.5) + "%";
       m.dataset.y = String(y);
       m.onclick = () => scrollToEl(el);
     }
   }
+  function storyAnchor() {
+    if (window.scrollY < 40) return "";
+    const nearest = Array.from(story.querySelectorAll<HTMLElement>("[data-s][id]"))
+      .map(el => ({id:el.id, distance:Math.abs(sectionCenter(el)-window.scrollY)}))
+      .sort((a,b) => a.distance-b.distance)[0];
+    return nearest ? "#" + nearest.id : location.hash;
+  }
   const onScroll = () => {
     const y = window.scrollY;
-    if (fill) fill.style.transform = `scaleY(${clamp(y / maxScroll, 0, 1)})`;
+    if (fill) fill.style.strokeDashoffset = String(1-clamp(y / maxScroll, 0, 1));
     let active = -1;
     marks.forEach((m, i) => {
       if (y + window.innerHeight * 0.3 >= Number(m.dataset.y ?? Infinity)) active = i;
     });
     marks.forEach((m, i) => m.classList.toggle("is-active", i === active));
-    navLinks.forEach((a, i) => a.classList.toggle("is-active", i === active));
+    navLinks.forEach(a => a.classList.toggle("is-active", a.hash === marks[active]?.dataset.target));
     root.classList.toggle("scrolled", y > 40);
   };
   window.addEventListener("scroll", onScroll, { passive: true });
@@ -127,6 +144,7 @@ export function boot() {
   // ---------------------------------------------------------------------------
   // cards fade in as they arrive
   if (!reduced && "IntersectionObserver" in window) {
+    root.classList.add("reveal-enabled");
     const io = new IntersectionObserver(
       (entries) => {
         for (const e of entries) e.target.classList.toggle("is-visible", e.isIntersecting);
@@ -146,9 +164,11 @@ export function boot() {
   >;
   const dialog = document.getElementById("player") as HTMLDialogElement;
   const video = document.getElementById("player-video") as HTMLVideoElement;
-  const openPitch = (id: string) => {
+  let pitchOpener: HTMLElement | null = null;
+  const openPitch = (id: string, opener?: HTMLElement | null) => {
     const p = pitchData[id];
     if (!p) return;
+    pitchOpener = opener ?? document.querySelector<HTMLElement>(`#pitch-${id} [data-pitch]`) ?? (document.activeElement as HTMLElement | null);
     dialog.classList.toggle("player--tall", p.aspect < 1);
     dialog.setAttribute("aria-label", p.title);
     video.poster = p.poster;
@@ -163,6 +183,9 @@ export function boot() {
     video.load();
     if (dialog.open) dialog.close();
     lenis?.start();
+    const opener = pitchOpener;
+    pitchOpener = null;
+    opener?.focus({ preventScroll: true });
   };
   // project galleries: thumbnails swap the main image
   document.querySelectorAll<HTMLElement>(".project__thumbs").forEach((strip) => {
@@ -178,7 +201,73 @@ export function boot() {
     );
   });
 
-  document.querySelectorAll<HTMLElement>("[data-pitch]").forEach((b) => b.addEventListener("click", () => openPitch(b.dataset.pitch!)));
+  // project gallery lightbox
+  const lightbox = document.getElementById("lightbox") as HTMLDialogElement;
+  const lbImg = document.getElementById("lightbox-img") as HTMLImageElement;
+  const lbCaption = document.getElementById("lightbox-caption")!;
+  const lbPrev = document.getElementById("lightbox-prev") as HTMLButtonElement;
+  const lbNext = document.getElementById("lightbox-next") as HTMLButtonElement;
+  let lbItems: string[] = [];
+  let lbIndex = 0;
+  let lbTitle = "";
+  let lbNote = "";
+  let lbOpener: HTMLElement | null = null;
+  const renderLightbox = () => {
+    const src = lbItems[lbIndex];
+    if (!src) return;
+    lbImg.src = src;
+    lbImg.alt = lbNote ? `${lbTitle}: ${lbNote}` : lbTitle;
+    const multi = lbItems.length > 1;
+    lbPrev.hidden = lbNext.hidden = !multi;
+    lbCaption.textContent = [lbTitle, lbNote, multi ? `${lbIndex + 1} / ${lbItems.length}` : ""].filter(Boolean).join(" · ");
+  };
+  const closeLightbox = () => {
+    if (lightbox.open) lightbox.close();
+    lbImg.removeAttribute("src");
+    lenis?.start();
+    const opener = lbOpener;
+    lbOpener = null;
+    opener?.focus({ preventScroll: true });
+  };
+  document.querySelectorAll<HTMLButtonElement>("[data-lightbox]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const img = btn.querySelector<HTMLImageElement>(".project__img");
+      const currentSrc = img?.getAttribute("src") || "";
+      const rawGallery = btn.dataset.gallery;
+      lbItems = rawGallery ? (JSON.parse(rawGallery) as string[]) : currentSrc ? [currentSrc] : [];
+      lbIndex = Math.max(0, lbItems.indexOf(currentSrc));
+      lbTitle = btn.dataset.title || "";
+      lbNote = btn.dataset.caption || "";
+      lbOpener = btn;
+      renderLightbox();
+      lightbox.showModal();
+      lenis?.stop();
+    });
+  });
+  lbPrev.addEventListener("click", () => {
+    if (lbItems.length < 2) return;
+    lbIndex = (lbIndex - 1 + lbItems.length) % lbItems.length;
+    renderLightbox();
+  });
+  lbNext.addEventListener("click", () => {
+    if (lbItems.length < 2) return;
+    lbIndex = (lbIndex + 1) % lbItems.length;
+    renderLightbox();
+  });
+  document.getElementById("lightbox-close")!.addEventListener("click", closeLightbox);
+  lightbox.addEventListener("click", (e) => {
+    if (e.target === lightbox) closeLightbox();
+  });
+  lightbox.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    closeLightbox();
+  });
+  lightbox.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft") lbPrev.click();
+    if (e.key === "ArrowRight") lbNext.click();
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-pitch]").forEach((b) => b.addEventListener("click", () => openPitch(b.dataset.pitch!, b)));
   document.getElementById("player-close")!.addEventListener("click", closePitch);
   dialog.addEventListener("click", (e) => {
     if (e.target === dialog) closePitch();
@@ -203,6 +292,67 @@ export function boot() {
   });
 
   // ---------------------------------------------------------------------------
+  const back = document.getElementById("return-story")!;
+  const landscape = (enabled:boolean) => {
+    chapters.open = false;
+    root.classList.toggle("landscape", enabled);
+    story.inert = enabled;
+    if (enabled) back.focus({preventScroll:true});
+    else chapters.querySelector("summary")?.focus({preventScroll:true});
+  };
+  document.getElementById("landscape")!.onclick = () => landscape(true);
+  back.onclick = () => landscape(false);
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && root.classList.contains("landscape")) landscape(false);
+  });
+  document.getElementById("scene")!.addEventListener("webglcontextlost", () => {
+    if (root.classList.contains("landscape")) landscape(false);
+  });
+  const language = document.querySelector<HTMLAnchorElement>("a[hreflang]")!;
+  language.addEventListener("click", () => {
+    language.search = reading ? "?view=read" : "";
+    language.hash = storyAnchor();
+  });
+  if (!reading) {
+    riverAudio(dialog, () => sAt(window.scrollY)/S.end);
+    const narrow = matchMedia("(max-width: 720px)");
+    const es = root.lang.startsWith("es");
+    document.querySelectorAll<HTMLElement>(".job__bullets, .project__status, #como-trabajo .chips").forEach((el,i) => {
+      const details = document.createElement("div");
+      details.id = "details-" + i;
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "expand";
+      more.setAttribute("aria-controls",details.id);
+      const isStack = el.closest("#como-trabajo") !== null;
+      const keepFirst = el.matches(".job__bullets[data-keep-first]");
+      if (keepFirst && el.children.length > 1) {
+        const extra = document.createElement("ul");
+        extra.className = "job__bullets job__bullets--extra";
+        while (el.children.length > 1) extra.append(el.children[1]);
+        el.after(more, details);
+        details.append(extra);
+      } else {
+        const tags = el.nextElementSibling;
+        el.before(more, details);
+        details.append(el);
+        if (tags?.matches(".chips")) details.append(tags);
+      }
+      let expanded = false;
+      const refresh = () => {
+        more.hidden = !narrow.matches;
+        details.hidden = narrow.matches && !expanded;
+        more.setAttribute("aria-expanded", String(!details.hidden));
+        more.textContent = isStack
+          ? (expanded ? (es ? "Ocultar tecnologías −" : "Hide stack −") : (es ? "Ver tecnologías +" : "Show stack +"))
+          : (expanded ? (es ? "Ver menos −" : "Show less −") : (es ? "Ver detalles +" : "Show details +"));
+      };
+      more.onclick = () => { expanded = !expanded; refresh(); };
+      narrow.addEventListener("change",refresh);
+      refresh();
+    });
+  }
+
   // layout changes (fonts, images, resize) move the anchors
   buildAnchors();
   onScroll();
@@ -212,6 +362,18 @@ export function boot() {
   }).observe(story);
   document.fonts?.ready.then(buildAnchors);
   window.addEventListener("load", buildAnchors);
+  const entry = document.getElementById(location.hash.slice(1));
+  if (entry && story.contains(entry)) {
+    const align = () => {
+      buildAnchors();
+      const y = entry.id === "top" ? 0 : clamp(sectionCenter(entry),0,maxScroll);
+      window.scrollTo(0,y);
+      if (lenis) lenis.scrollTo(y,{immediate:true});
+    };
+    align();
+    const initialY = window.scrollY;
+    document.fonts?.ready.then(() => { if (Math.abs(window.scrollY-initialY)<2) align(); });
+  }
 
   // ---------------------------------------------------------------------------
   // the 3D river
@@ -230,6 +392,7 @@ export function boot() {
   const failsafe = setTimeout(hideLoader, 12000);
 
   const onPick = (type: PickType, id: string) => {
+    if (root.classList.contains("landscape")) return;
     if (type === "pitch") return openPitch(id);
     const target =
       type === "company" ? `#job-${id}` : type === "project" ? `#project-${id}` : "#contacto";
@@ -253,6 +416,21 @@ export function boot() {
       clearTimeout(failsafe);
       root.classList.add("scene-ready");
       requestAnimationFrame(hideLoader);
+      if (tour) {
+        let start = performance.now();
+        const cancel = new AbortController();
+        const stop = () => cancel.abort();
+        for (const event of ["wheel","pointerdown","keydown","pagehide","visibilitychange"])
+          window.addEventListener(event, stop, {signal:cancel.signal, passive:true});
+        const step = (now:number) => {
+          if (cancel.signal.aborted) return;
+          const t = clamp((now-start)/60000,0,1);
+          window.scrollTo(0,maxScroll*(1-Math.abs(2*t-1)));
+          if (t < 1) requestAnimationFrame(step);
+          else { canvas.dataset.tour = "finished"; stop(); }
+        };
+        requestAnimationFrame(step);
+      }
     })
     .catch((err) => {
       console.error("[river] scene failed", err);

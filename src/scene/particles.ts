@@ -105,10 +105,11 @@ export class Particles {
     ff.frustumCulled = false;
     this.group.add(ff);
 
-    // spray rising where each waterfall lands
+    // spray rising where each waterfall lands + alpine spring mist
     const per = quality === "low" ? 24 : 60;
-    const mp = new Float32Array(WATERFALLS.length * per * 3);
-    const mph = new Float32Array(WATERFALLS.length * per);
+    const springPer = quality === "low" ? 12 : 28;
+    const mp = new Float32Array((WATERFALLS.length * per + springPer) * 3);
+    const mph = new Float32Array(WATERFALLS.length * per + springPer);
     WATERFALLS.forEach((sf, k) => {
       for (let i = 0; i < per; i++) {
         const s = sf + 10 + r() * 8;
@@ -121,6 +122,16 @@ export class Particles {
         mph[j] = r();
       }
     });
+    for (let i = 0; i < springPer; i++) {
+      const s = -18 + r() * 28;
+      const f = frameAt(s);
+      const v = (r() * 2 - 1) * Math.max(2, halfWidth(s) * 0.85);
+      const j = WATERFALLS.length * per + i;
+      mp[j * 3] = f.x + f.rx * v;
+      mp[j * 3 + 1] = waterLevel(s) + 0.4 + r() * 2.2;
+      mp[j * 3 + 2] = f.z + f.rz * v;
+      mph[j] = r();
+    }
     const mg = new BufferGeometry();
     mg.setAttribute("position", new BufferAttribute(mp, 3));
     mg.setAttribute("aPhase", new BufferAttribute(mph, 1));

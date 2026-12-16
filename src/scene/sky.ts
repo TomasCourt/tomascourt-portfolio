@@ -59,6 +59,11 @@ const fragment = /* glsl */ `
     vec3 cloudCol = mix(uHorizon * 1.08, uSunColor, 0.35 + 0.4 * pow(sd, 3.0)) * (1.0 - uNight * 0.85);
     col = mix(col, cloudCol, c * cloudMask * 0.55);
 
+    float bank = smoothstep(0.43,0.75,fbm(cp*1.93 - uTime*0.003));
+    col = mix(col, cloudCol*0.84, bank*cloudMask*0.26);
+    float shafts = pow(max(0.0,sd),8.0)*sunUp*(1.0-uNight);
+    float streak = 0.72 + 0.28 * fbm(vec2(d.x * 3.5 - d.z * 1.8, h * 2.5 - uTime * 0.008));
+    col += uSunColor * shafts * 0.14 * streak * (1.0 - c);
     // stars
     if (uStars > 0.001) {
       vec3 sp = d * 260.0;
@@ -82,6 +87,16 @@ const fragment = /* glsl */ `
     col += vec3(0.95, 0.96, 1.0) * smoothstep(0.99955, 0.99975, md) * 2.4 * uNight;
     col += vec3(0.45, 0.55, 0.8) * pow(max(md, 0.0), 180.0) * 0.35 * uNight;
 
+    // Two distant ridges fade out as the valley opens to the sea.
+    float inland = 1.0-smoothstep(1500.0,2300.0,-cameraPosition.z);
+    if (inland > 0.0 && h < 0.23) {
+      float ridge = fbm(d.xz*11.0)*0.185;
+      float foot = fbm(d.xz*16.0+4.6)*0.112;
+      float snow = smoothstep(0.092,0.15,h + 0.015*vnoise(d.xz*110.0));
+      col = mix(col,uHorizon*mix(vec3(0.68,0.75,0.86),vec3(1.2),snow),
+        inland*(1.0-smoothstep(ridge-0.002,ridge+0.002,h)));
+      col = mix(col,uHorizon*vec3(0.52,0.61,0.72),inland*(1.0-smoothstep(foot-0.002,foot+0.002,h)));
+    }
     gl_FragColor = vec4(col, 1.0);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
