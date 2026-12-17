@@ -29,6 +29,7 @@ import { textureTerrain, terrainJobs, createTerrainMaterial, type Quality } from
 import { S_MIN, terrainZones, frameAt, waterLevel } from "./river";
 import { fontsReady } from "./textures";
 import { type ForestMaps, buildVegetation, makeGrove, groveDetail, breeze } from "./vegetation";
+import { initWasmAssets } from "./wasmAssets";
 import { waterRange, buildRiver, buildSea, createWaterMaterial, updateWaterMaterial, WaterLights } from "./water";
 
 export interface SceneOptions {
@@ -83,6 +84,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const camera = new PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.5, 7000);
 
   const fonts = fontsReady();
+  await initWasmAssets();
   registerZones(data);
   const ground = new Group();
   scene.add(ground);

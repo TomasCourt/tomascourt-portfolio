@@ -11,7 +11,6 @@ export default defineConfig({
         output: {
           manualChunks(id) {
             if (id.includes("node_modules/three")) return "three-vendor";
-            if (id.includes("treePack") || id.includes("propPack")) return "scene-packs";
           },
         },
       },
