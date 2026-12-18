@@ -25,6 +25,7 @@ import { FrameClock } from "./frameClock";
 import { GlowField } from "./glow";
 import { createIBL } from "./ibl";
 import { Landmarks, lighthouseV, registerZones, type PickType, type SceneData } from "./landmarks";
+import { smoothstep } from "./math";
 import { Particles } from "./particles";
 import { disposeSharedScanTextures, ensureScanTextures } from "./scanPack";
 import { createSky, updateSky } from "./sky";
@@ -105,8 +106,9 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
 
   const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "default" });
   const limit = (inMotion: boolean) => {
-    const pixels = [680000, 1450000, 2600000, 4200000][tier] * (inMotion ? 0.88 : 1);
-    return Math.min(window.devicePixelRatio || 1, [1, 1.25, 1.5, 2][tier],
+    void inMotion;
+    const pixels = [580000, 1296000, 1950000, 2900000][tier];
+    return Math.min(window.devicePixelRatio || 1, [1, 1, 1.25, 1.5][tier],
       Math.sqrt(pixels / Math.max(1, innerWidth * innerHeight)));
   };
   let dpr = limit(false);
@@ -169,7 +171,6 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
         const mesh = new Mesh(g, terrainMaterial);
         mesh.matrixAutoUpdate = false;
         mesh.receiveShadow = true;
-        mesh.layers.enable(1);
         mesh.userData.s = s;
         queue.splice(index, 1);
         ground.add(mesh);
@@ -281,13 +282,12 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   renderer.shadowMap.enabled = !mobile && tier >= 1;
   renderer.shadowMap.type = PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
-  key.shadow.mapSize.setScalar(tier >= 2 ? 2048 : 1024);
-  Object.assign(key.shadow.camera, { left: -62, right: 62, top: 62, bottom: -62, near: 1, far: 850 });
+  key.shadow.mapSize.setScalar(tier >= 3 ? 2048 : 1024);
+  Object.assign(key.shadow.camera, { left: -54, right: 54, top: 54, bottom: -54, near: 1, far: 850 });
   key.shadow.camera.updateProjectionMatrix();
   key.shadow.normalBias = 0.08;
   key.shadow.bias = -0.00025;
   key.shadow.intensity = 0.86;
-  let shadowTime = -Infinity;
   let shadowS = -Infinity;
   const hemi = new HemisphereLight(0xffffff, 0x444444, 1);
   scene.add(hemi);
@@ -300,17 +300,27 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   let gradePass: ShaderPass | null = null;
   const canBloom = !mobile && renderer.extensions.has("EXT_color_buffer_float");
   const bloomRatio = () => dpr;
+  const fitBloom = (w: number, h: number) => {
+    if (!bloom) return;
+    const bw = Math.max(1, Math.round(w * 0.5));
+    const bh = Math.max(1, Math.round(h * 0.5));
+    bloom.resolution.set(bw, bh);
+    bloom.setSize(bw, bh);
+  };
   function initBloom() {
     const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType });
     composer = new EffectComposer(renderer, target);
     composer.addPass(new RenderPass(scene, camera));
-    bloom = new UnrealBloomPass(new Vector2(window.innerWidth, window.innerHeight), 0.22, 0.55, 0.92);
+    const bw = Math.max(1, Math.round(innerWidth * 0.5));
+    const bh = Math.max(1, Math.round(innerHeight * 0.5));
+    bloom = new UnrealBloomPass(new Vector2(bw, bh), 0.22, 0.55, 0.92);
     composer.addPass(bloom);
     gradePass = new ShaderPass(FilmicGradeShader);
     composer.addPass(gradePass);
     composer.addPass(new OutputPass());
     composer.setPixelRatio(bloomRatio());
     composer.setSize(innerWidth, innerHeight);
+    fitBloom(innerWidth, innerHeight);
   }
 
   const rig = new CameraRig(camera, landmarks.pois);
@@ -335,6 +345,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
         composer.setPixelRatio(bloomRatio());
         composer.setSize(w, h);
       }
+      fitBloom(w, h);
     }
     prevW = w;
     prevH = h;
@@ -531,16 +542,14 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     renderer.toneMappingExposure = Math.max(1.02, Math.min(1.20, atmo.exposure * 1.02));
     key.color.copy(atmo.lightColor);
     key.intensity = atmo.lightI;
-    const sun = !mobile && tier >= 1 && atmo.night < 0.42;
+    const sun = !mobile && tier >= 1 && atmo.night < 0.64;
     const switched = key.castShadow !== sun;
     key.castShadow = sun;
-    const shadowGapMs = tier >= 2 ? 85 : 120;
-    const shadowGapS = tier >= 2 ? 6 : 8;
-    if (sun && (switched || force || now - shadowTime > shadowGapMs || Math.abs(rig.s - shadowS) > shadowGapS)) {
-      shadowTime = now;
+    key.shadow.intensity = 0.86 * smoothstep(0.62, 0.28, atmo.night);
+    if (sun && (switched || force || Math.abs(rig.s - shadowS) > 10)) {
       shadowS = rig.s;
       camera.getWorldDirection(aim).multiplyScalar(38).add(camera.position);
-      const texel = 124 / key.shadow.mapSize.x;
+      const texel = 108 / key.shadow.mapSize.x;
       key.target.position.set(
         Math.round(aim.x / texel) * texel,
         Math.round(aim.y / texel) * texel,
@@ -567,16 +576,13 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     waterSpeed += (Math.min(1, Math.abs(rig.s-oldS)/Math.max(0.01,dt*28))-waterSpeed)*Math.min(1,dt*5);
     oldS = rig.s;
     u.uWake.value = reduced || rig.s < 110 || rig.s > 2690 ? 0 : waterSpeed;
-    const mirror = !lost && tier >= 1 && !mobile && rig.s > 520;
+    const mirror = !lost && tier >= 3 && !mobile && rig.s > 520;
     u.uReflect.value = mirror ? 1 : 0;
-    const mirrorGapMs = tier >= 2 ? 85 : 140;
-    const mirrorGapS = tier >= 2 ? 6 : 9;
-    const fastScroll = Math.abs(target - rig.s) > 45;
-    if (mirror && (force || (!(tier === 1 && fastScroll) && (now - reflectedAt > mirrorGapMs || Math.abs(reflectedS - rig.s) > mirrorGapS)))) {
+    if (mirror && (force || now - reflectedAt > 85 || Math.abs(reflectedS - rig.s) > 6)) {
       reflectedAt = now;
       reflectedS = rig.s;
       const plane = waterLevel(Math.min(2690,rig.s));
-      const factor = [0.22, 0.24, 0.36, 0.42][tier];
+      const factor = 0.36;
       reflection.setSize(Math.max(1,Math.round(buffer.x*factor)),Math.max(1,Math.round(bufferH*factor)));
       reflected.position.copy(camera.position);
       reflected.position.y = 2*plane - camera.position.y;
@@ -668,12 +674,12 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       const before = tier;
       tier = clock.nextTier(fps, tier, mobile ? 1 : 3, floor);
       if (tier !== before) {
-        const shadowSize = tier >= 2 ? 2048 : 1024;
+        const shadowSize = tier >= 3 ? 2048 : 1024;
         if (key.shadow.mapSize.x !== shadowSize) {
           key.shadow.mapSize.setScalar(shadowSize);
           key.shadow.dispose();
           key.shadow.map = null;
-          shadowTime = -Infinity;
+          shadowS = -Infinity;
         }
         resize();
         if (tier >= 2) {

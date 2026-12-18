@@ -167,27 +167,27 @@ Para probar una metodología nativa tipo `.werkkzeug` / `manifold-3d` / `cesium-
 
 ## Rama de fotorrealismo PBR (`feat/photoreal-fab-pbr`)
 
-Sobre `exp/cpp-wasm-assets`, esta rama sustituye los mapas planos y mallas simples por materiales PBR de Quixel Megascans, iluminación basada en imagen (IBL), posprocesamiento fílmico y botánica patagónica en Cycles, validados en tres ciclos de auditoría visual (**Neon Critic + Council**: **`4,3 → 8,5 / 10` global**, **`8,57 / 10`** promedio por capítulo):
+Sobre `exp/cpp-wasm-assets`, esta rama sustituye los mapas planos y mallas simples por materiales PBR de Quixel Megascans, iluminación basada en imagen (IBL), posprocesamiento fílmico y botánica patagónica en Cycles, validados en cuatro ciclos de auditoría visual (**Neon Critic + Council**: **`4,3 → 6,1 → 8,5 → 8,9 / 10` global**, **`8,93 / 10`** promedio por capítulo):
 
-- **Botánica Valdiviana y escaneos (`vegetation.ts`, `scanPack.ts`, `scripts/bake_fab_scans.py`, `scripts/build_pbr_atlases.py`)**: eliminada inversión de normales `DoubleSide`, `alphaToCoverage: false` en RT no-MSAA, dilatación RGB de 18 pasadas sin sangrado oscuro, AO `0,62–1,0`, `SILHOUETTES` corregido 1:1 (`poplar`/`leafy`), estrella radial de 4 planos sin discos horizontales, SSS esmeralda-dorado y rango 3D cercano (`65–210 m`) con sombra proyectada. Activos: `river-scans.bin` (`341.170` B, 22 mallas), `river-scans.webp` (`572.014` B), `river-scans-pbr.webp` (`399.202` B), `river-leaves.webp` (`146.550` B), `river-silhouettes.webp` (`85.578` B).
-- **Terreno PBR y agua glacial (`terrain.ts`, `water.ts`)**: terreno (`river-ground.jpg` `435.934` B + `river-ground-pbr.webp` `314.372` B) en capa `1` de reflejo, detalle triplanar reforzado en acantilados (`wn.y < 0,80`), estratos sedimentarios, musgo y cárcavas oscurecidas; agua con textura capilar/espuma `256×256` en 3 marcos rotados asimétricos (sin costura en espiga), `across = 18`, reflejo planar `uMirror`, absorción Beer-Lambert, destellos GGX acotados en `#contacto` y espuma en el nacimiento.
-- **Cielo, atmósfera, VFX y placas (`sky.ts`, `atmosphere.ts`, `ibl.ts`, `particles.ts`, `glow.ts`, `textures.ts`)**: 3 capas suaves de cordillera andina con oclusión del disco solar tras las cumbres, rayos crepusculares en `#top`/`#pitches`, crepúsculo azul-ámbar en `#proyectos` (`elev ~3,4°`, `lamps 0,88`), luna cobalto en `#contacto` (`Crush<10: 12,5% → 7,2%`), cintas de niebla ribereña instanciadas, bandada de 3 aves, luciérnagas y placas de cedro oscuro grabadas con remaches y latón.
+- **Botánica Valdiviana y escaneos (`vegetation.ts`, `scanPack.ts`, `scripts/bake_fab_scans.py`, `scripts/build_pbr_atlases.py`)**: eliminada inversión de normales `DoubleSide`, `alphaToCoverage: false` en RT no-MSAA, dilatación RGB de 18 pasadas sin sangrado oscuro, AO `0,62–1,0`, `SILHOUETTES` corregido 1:1 (`poplar`/`leafy`), estrella radial de 4 planos sin discos horizontales, `envMapIntensity 0,20` y especular `* 0,06`, SSS esmeralda-dorado regulado por elevación solar (sin árboles blancos al atardecer), `fans.castShadow = false` en copas alpha-tested (conservando sombra en troncos) y rango 3D cercano (`splitNear [45, 72, 105, 140]`). Activos: `river-scans.bin` (`341.170` B, 22 mallas), `river-scans.webp` (`572.014` B), `river-scans-pbr.webp` (`399.202` B), `river-leaves.webp` (`146.550` B), `river-silhouettes.webp` (`85.578` B).
+- **Terreno PBR y agua glacial (`terrain.ts`, `water.ts`)**: terreno (`river-ground.jpg` `435.934` B + `river-ground-pbr.webp` `314.372` B) con detalle triplanar reforzado en acantilados (`wn.y < 0,80`), estratos sedimentarios, musgo y cárcavas oscurecidas; agua en 3 marcos rotados asimétricos con micro-warp mínimo (`<= 0,18`, sin anillos marmolados), ondas capilares líquidas (`0,11`/`0,14`/`0,07` amortiguadas al ocaso), absorción Beer-Lambert, reflexión analítica con silueta de ribera y resplandor cálido/faroles sin pop en `tier <= 2`, y espuma en el nacimiento.
+- **Cielo, atmósfera, VFX y placas (`sky.ts`, `atmosphere.ts`, `ibl.ts`, `particles.ts`, `glow.ts`, `textures.ts`)**: 3 capas suaves de cordillera andina con oclusión solar, rayos crepusculares en `#top`/`#pitches`, `night` estrictamente monótona (`0 → 1`) con crossfade continuo C1 `sunBlend = smoothstep(-3,0, 5,5, elev)` (`max lightDir step = 1,74°/5 m`, sin parpadeo al atardecer), `PRESET_S` ampliado a 8 puntos para PMREM suave, luna cobalto en `#contacto` (`Crush<10: 12,46% → 6,01%`), niebla ribereña acotada (`<= 0,18` forward-scatter), bandada de 3 aves, luciérnagas y placas de cedro oscuro grabadas con remaches y latón.
 - **Arquitectura, costa y dispersión en C++/Wasm (`world_math.cpp`, `landmarks.cpp`, `landmarks.ts`, `river_assets.wasm` `170.854` B)**: columnas exteriores más finas y suavizado Nyquist en `#top`, anfiteatro de manantial con 15 rocas musgosas y cascada suave, estratos de basalto y falda rocosa sumergida en `#contacto`, regla de soledad para árboles altos (`above > 26 m`), bargeboards/contraventanas/caballetes/jardineras, botes meciendo, faroles `1,5×` en `#proyectos`, cine al aire libre ajustado a proporción real con haz FBM ámbar y halo radial exponencial en el faro.
-- **Cámara, posproceso y UX multidispositivo (`main.ts`, `frameClock.ts`, `camera.ts`, `global.css`)**: `AgXToneMapping`, `PCFSoftShadowMap` (`±62 m`, `2048 px` en `tier >= 2`), `FilmicGradeShader` con proxy perceptual sRGB, reflejo planar desde `tier >= 1`, escritorios nativos a `DPR 1,0`, encuadre vertical sin colisión en tablet/móvil (`768×1024`, `375×812`) y **`0` objetivos táctiles `< 44×44 px`**.
+- **Rendimiento, posproceso y UX multidispositivo (`main.ts`, `frameClock.ts`, `camera.ts`, `global.css`)**: `AgXToneMapping`, `UnrealBloomPass` a **media resolución** (`4×` menor fillrate), cero reasignaciones de RT al iniciar/detener scroll (`inMotion` fijo en `1,0`), reflexión planar desactivada en `tier <= 2` (sin tirones de 7 Hz), `PCFSoftShadowMap` (`±54 m`, fundido suave de `shadow.intensity`, redibujo solo al mover `> 10 m` sin temporizador periódico), `FilmicGradeShader` con proxy perceptual sRGB, `DPR 1,0` nativo, encuadre vertical sin colisión en tablet/móvil y **`0` objetivos táctiles `< 44×44 px`**.
 
 ### Scorecard Antes → Después (`scripts/eval_visuals.mjs` + Neon Critic)
 
-| Dimensión / Parada | Baseline | Rev 3.1 Final |
-| --- | ---: | ---: |
-| **Nota global Awwwards (Neon Critic)** | **`4,3 / 10`** | **`8,5 / 10`** |
-| Árboles y follaje / Terreno y acantilados | `3,4` / `3,8` | **`7,8` / `8,3`** |
-| Agua y reflejos / Arquitectura y hitos | `4,1` / `3,9` | **`8,0` / `8,1`** |
-| Luz y atmósfera / Mundo vivo | `4,5` / `3,5` | **`8,6` / `7,9`** |
-| Tipografía, HUD, tablet y móvil | `6,2` | **`9,3`** |
-| `#top` · `#job-tecton` · `#job-didactate` | `4,8` · `3,6` · `3,5` | **`7,9` · `8,4` · `8,7`** |
-| `#proyectos` · `#pitches` · `#contacto` | `5,2` · `3,8` · `5,5` | **`8,9` · `8,6` · `8,9`** |
-| Escritorio `1440×900` (`rafFps`, `calls`, `DPR`) | `Q1 / 0,80`, `33–87`, `0` err | `Q1 / 1,00`, **`57–75 fps`**, **`37–89` calls**, `0` err |
-| Tablet `768×1024` / Móvil `375×812` (`rafFps`) | `84–94` / `144` (`4` `<44px`) | **`62–89` / `119–133 fps`** (`0` `<44px`, `0 px` ovf) |
+| Dimensión / Parada | Baseline | Rev 3.1 | Rev 3.2 Final |
+| --- | ---: | ---: | ---: |
+| **Nota global Awwwards (Neon Critic)** | **`4,3 / 10`** | `8,5 / 10` | **`8,9 / 10`** |
+| Árboles y follaje / Terreno y acantilados | `3,4` / `3,8` | `7,8` / `8,3` | **`8,7` / `8,4`** |
+| Agua y reflejos / Arquitectura y hitos | `4,1` / `3,9` | `8,0` / `8,1` | **`9,0` / `8,3`** |
+| Luz y atmósfera / Mundo vivo | `4,5` / `3,5` | `8,6` / `7,9` | **`9,0` / `8,2`** |
+| Tipografía, HUD, tablet y móvil | `6,2` | `9,3` | **`9,4`** |
+| `#top` · `#job-tecton` · `#job-didactate` | `4,8` · `3,6` · `3,5` | `7,9` · `8,4` · `8,7` | **`8,5` · `8,8` · `9,0`** |
+| `#proyectos` · `#pitches` · `#contacto` | `5,2` · `3,8` · `5,5` | `8,9` · `8,6` · `8,9` | **`9,3` · `9,0` · `9,0`** |
+| Escritorio `1440×900` (`rafFps`, `calls`, `DPR`) | `Q1 / 0,80`, `33–87`, `0` err | `57–75`, `37–89` | `Q1 / 1,00`, **`61–79 fps`**, **`35–87` calls**, `0` err |
+| Tablet `768×1024` / Móvil `375×812` (`rafFps`) | `84–94` / `144` (`4` `<44px`) | `62–89` / `119–133` | **`71–85` / `133–142 fps`** (`0` `<44px`, `0 px` ovf) |
 
 ## Evidencia y límites
 

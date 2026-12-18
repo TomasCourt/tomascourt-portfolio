@@ -225,9 +225,9 @@ export function createScanMaterial(opts: ScanMaterialOptions): MeshStandardMater
   const mat = new MeshStandardMaterial({
     ...(mapTex ? { map: mapTex } : {}),
     vertexColors: true,
-    roughness: opts.roughness ?? (isSolid ? 0.88 : 0.88),
+    roughness: opts.roughness ?? (isSolid ? 0.88 : 0.90),
     metalness: 0.02,
-    envMapIntensity: isSolid ? 1.0 : 0.36,
+    envMapIntensity: isSolid ? 1.0 : 0.20,
     side: isSolid ? FrontSide : DoubleSide,
     alphaTest: isSolid ? 0 : (opts.alphaTest ?? (isCanopy ? 0.16 : 0.24)),
     alphaToCoverage: false,
@@ -349,7 +349,7 @@ export function createScanMaterial(opts: ScanMaterialOptions): MeshStandardMater
         .replace(
           "#include <color_fragment>",
           `#include <color_fragment>
-           diffuseColor.rgb = max(diffuseColor.rgb * 1.28, vec3(0.0));`,
+           diffuseColor.rgb = max(diffuseColor.rgb * 1.12, vec3(0.0));`,
         );
     }
 
@@ -357,12 +357,13 @@ export function createScanMaterial(opts: ScanMaterialOptions): MeshStandardMater
       fs = fs.replace(
         "#include <lights_fragment_end>",
         `#include <lights_fragment_end>
-         reflectedLight.directSpecular *= 0.14;
-         reflectedLight.indirectSpecular *= 0.14;
+         reflectedLight.directSpecular *= 0.06;
+         reflectedLight.indirectSpecular *= 0.06;
          #if ( NUM_DIR_LIGHTS > 0 )
-           float backSss = pow(saturate(dot(geometryViewDir, -directionalLights[0].direction)), 4.0);
+           float sunHigh = smoothstep(0.08, 0.30, dot(directionalLights[0].direction, viewUp));
+           float backSss = pow(saturate(dot(geometryViewDir, -directionalLights[0].direction)), 4.0) * sunHigh;
            vec3 sssLight = min(directionalLights[0].color, vec3(1.8));
-           reflectedLight.directDiffuse += diffuseColor.rgb * sssLight * vec3(0.24, 0.42, 0.06) * backSss * RECIPROCAL_PI;
+           reflectedLight.directDiffuse += diffuseColor.rgb * sssLight * vec3(0.14, 0.24, 0.03) * backSss * RECIPROCAL_PI;
          #endif`,
       );
     }

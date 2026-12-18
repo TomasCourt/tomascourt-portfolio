@@ -104,27 +104,28 @@ const fragment = /* glsl */ `
 
     vec2 p = vWorld.xz;
     vec2 off = vFlow.xy * uTime * vFlow.z;
-    vec2 drift = vec2(uTime * 0.065, uTime * 0.042);
+    vec2 drift = vec2(uTime * 0.055, uTime * 0.036);
 
-    // Calm pools stay silky/glassy; rapids carry energetic riffles
+    // Calm sunset/twilight pools stay silky and glassy; rapids carry gentle crisp riffles
     float calmToRapid = clamp((vFlow.z - 0.65) / 2.8, 0.0, 1.0);
-    float ampScale = vSea < 0.5 ? mix(0.56, 1.24, calmToRapid) : 0.85;
+    float sunsetCalm = mix(0.76, 1.0, smoothstep(0.45, 0.85, uAmbient));
+    float ampScale = (vSea < 0.5 ? mix(0.62, 1.18, calmToRapid) : 0.82) * sunsetCalm;
 
-    // Asymmetric rotated world-space frames (never aligned to v=0 centerline; zero bend shear/herringbone!)
+    // 3 asymmetric rotated world-space octaves (near-zero warp <= 0.20, zero swirl rings or center seam!)
     mat2 rA = mat2(0.956, -0.292, 0.292, 0.956);   //  17 deg
     mat2 rB = mat2(0.454, -0.891, 0.891, 0.454);   //  63 deg
     mat2 rC = mat2(0.857,  0.515, -0.515, 0.857);  // -31 deg
-    vec4 swell = texture2D(uRipples, rC * (p - off * 0.16) * 0.022 + drift * 1.15);
-    vec2 warp = (swell.zw - 0.5) * 3.6;
-    vec4 a = texture2D(uRipples, rA * (p + warp - off * 0.42) * vec2(0.052, 0.039) + vec2(drift.x * 0.35, -uTime * 0.016));
-    vec4 b = texture2D(uRipples, rB * (p - warp * 0.65 - off * 0.28) * vec2(0.118, 0.146) + drift * 0.58);
-    vec2 g = ((a.xy - 0.5) * 0.16 + (b.xy - 0.5) * 0.22 + (swell.xy - 0.5) * 0.09) * ampScale;
+    vec4 swell = texture2D(uRipples, rC * (p - off * 0.14) * 0.020 + drift * 1.05);
+    vec2 microWarp = (swell.zw - 0.5) * 0.18;
+    vec4 a = texture2D(uRipples, rA * (p + microWarp - off * 0.36) * vec2(0.050, 0.041) + vec2(drift.x * 0.30, -uTime * 0.014));
+    vec4 b = texture2D(uRipples, rB * (p - microWarp - off * 0.24) * vec2(0.114, 0.138) + drift * 0.52);
+    vec2 g = ((a.xy - 0.5) * 0.11 + (b.xy - 0.5) * 0.14 + (swell.xy - 0.5) * 0.07) * ampScale;
 
     vec3 baseN = normalize(vSurfN);
     vec3 N = normalize(baseN + vec3(-g.x, 0.0, -g.y));
     vec3 V = toCam / max(dist, 0.001);
     // Soften high-frequency ripples gently with distance while preserving crisp glancing shimmer
-    N = normalize(mix(N, baseN, smoothstep(115.0, 620.0, dist) * 0.68));
+    N = normalize(mix(N, baseN, smoothstep(105.0, 580.0, dist) * 0.72));
 
     // Crisp Schlick Fresnel (water F0 = 0.02)
     float NoV = clamp(dot(N, V), 0.0, 1.0);
@@ -133,18 +134,23 @@ const fragment = /* glsl */ `
     float fres = 0.02 + 0.96 * (oneMinusNV2 * oneMinusNV2 * oneMinusNV);
     vec3 R = reflect(-V, N);
 
-    // Analytic sky / horizon / shadowed-bank reflection fallback (looks rich even when mirror RT fades or on mobile)
+    // Rich analytic sky, warm sunset-azimuth band, and dark bank-silhouette reflections
+    // (shines cleanly even when planar mirror RT is off on tier <= 2 or mobile!)
     float ry = clamp(R.y, 0.0, 1.0);
-    vec3 sky = mix(uHorizon, uZenith, smoothstep(0.0, 0.52, ry));
-    sky += uHorizon * pow(1.0 - ry, 4.5) * 0.36 * (0.45 + 0.55 * (1.0 - vCanyon));
-    if (uLightI > 0.02) {
-      float rSun = max(dot(R, uLightDir), 0.0);
-      sky += uLightColor * pow(rSun, 10.0) * 0.24 * min(uLightI, 1.0) * smoothstep(0.35, 0.72, uAmbient);
-    }
-    // Narrow upper canyon walls & near shorelines shade low-angle reflections
-    float bankOcc = smoothstep(0.45, 0.95, vEdge) * (1.0 - smoothstep(0.02, 0.16, ry)) * (1.0 - vSea);
-    vec3 shadowBank = uDeep * (uAmbient * 0.85 + 0.12);
-    sky = mix(sky, shadowBank, bankOcc * 0.38);
+    vec3 sky = mix(uHorizon, uZenith, pow(smoothstep(0.0, 0.56, ry), 0.78));
+    vec2 rXZ = R.xz;
+    vec2 lXZ = uLightDir.xz;
+    float sunAz = dot(rXZ * inversesqrt(max(dot(rXZ, rXZ), 1e-5)), lXZ * inversesqrt(max(dot(lXZ, lXZ), 1e-5)));
+    float sunSide = pow(clamp(sunAz * 0.5 + 0.5, 0.0, 1.0), 2.5);
+    float sunElevFade = smoothstep(0.02, 0.24, uLightDir.y) * smoothstep(0.0, 0.18, uLightI);
+    float horizonBand = pow(1.0 - ry, 4.2);
+    sky += mix(uHorizon, uLightColor, 0.42 * sunSide) * horizonBand * (0.24 + 0.26 * sunSide) * (0.45 + 0.55 * (1.0 - vCanyon));
+    float rSun = max(dot(R, uLightDir), 0.0);
+    sky += uLightColor * (pow(rSun, 14.0) * 0.26 + pow(rSun, 52.0) * 0.18) * min(uLightI, 1.0) * sunElevFade;
+    // Soft darkened tree/bank silhouettes reflected along valley shorelines
+    float bankOcc = smoothstep(0.32, 0.96, vEdge) * (1.0 - smoothstep(0.0, 0.22, ry)) * (1.0 - vSea);
+    vec3 shadowBank = uDeep * 0.42 + vec3(0.015, 0.025, 0.020) * uAmbient;
+    sky = mix(sky, shadowBank, bankOcc * 0.48);
     if (vCanyon > 0.005) {
       vec3 canyonSky = mix(uDeep * (uAmbient * 0.95 + 0.14), uZenith * 0.76, smoothstep(0.05, 0.62, ry));
       sky = mix(sky, canyonSky, vCanyon * 0.48 * (1.0 - smoothstep(0.22, 0.72, ry)));
@@ -162,20 +168,20 @@ const fragment = /* glsl */ `
     // Subtle sunlit mineral shimmer in river shallows (fine wavelet sparkle, zero repeating cyan caustics)
     if (shallows > 0.02 && uLightI > 0.05 && vSea < 0.5) {
       float twinkle = pow(clamp(a.w * b.w * 2.2, 0.0, 1.0), 3.0);
-      base += mix(uShallow, uLightColor, 0.35) * twinkle * shallows * min(uLightI, 1.0) * 0.24 * smoothstep(0.38, 0.75, uAmbient);
+      base += mix(uShallow, uLightColor, 0.35) * twinkle * shallows * min(uLightI, 1.0) * 0.24 * sunElevFade;
     }
     vec3 col = mix(base, sky, fres);
 
-    // Stronger planar reflections with crisp ripple distortion for nearby banks, trees, villages, and lanterns
+    // Planar reflections when enabled (tier 3)
     if (uReflect > 0.0 && dist < 210.0) {
       vec4 mirror = uMirrorVP * vec4(vWorld, 1.0);
-      vec2 st = 0.5 + 0.5 * mirror.xy / max(mirror.w, 0.01) + g * 0.11;
+      vec2 st = 0.5 + 0.5 * mirror.xy / max(mirror.w, 0.01) + g * 0.09;
       if (mirror.w > 0.0 && all(greaterThan(st, vec2(0))) && all(lessThan(st, vec2(1)))) {
         vec4 reflected = texture2D(uMirror, st);
         col = mix(col, reflected.rgb, reflected.a * uReflect * (0.42 + 0.56 * fres) * (1.0 - smoothstep(95.0, 210.0, dist)));
       }
     }
-    // Sharp GGX sun/moon glints (roughness floor >= 0.075, night moonlight clamped <= 1.35 to eliminate tin-foil patch)
+    // Smooth elevation-damped GGX sun/moon glints (no pop as sun sets, night moonlight <= 1.35)
     if (uLightI > 0.01) {
       vec3 H = normalize(uLightDir + V);
       float NoH = max(dot(N, H), 0.0);
@@ -192,14 +198,14 @@ const fragment = /* glsl */ `
         float omvh2 = omvh * omvh;
         float Fh = 0.02 + 0.98 * (omvh2 * omvh2 * omvh);
         float glintGain = mix(0.28, 0.80, lowAngle) * (1.0 - 0.58 * vCanyon * (1.0 - lowAngle)) * (1.0 - 0.72 * vFoam);
-        glintGain *= mix(0.36, 1.0, nightEase);
-        float maxGlint = mix(1.35, 2.4, nightEase);
+        glintGain *= mix(0.36, 1.0, nightEase) * mix(1.0, smoothstep(0.02, 0.14, uLightDir.y), nightEase);
+        float maxGlint = mix(1.35, 2.2, nightEase);
         vec3 glintCol = uLightColor * uLightI * min(D * Fh * NoL * glintGain, maxGlint);
         col += min(glintCol, vec3(maxGlint));
       }
     }
 
-    // lamps and lanterns reflected as soft streaks (lean dot-threshold avoids expensive pow)
+    // Crisp warm lantern & lamp reflections across twilight water
     for (int i = 0; i < ${MAX_WATER_LIGHTS}; i++) {
       if (i >= uCount) break;
       vec4 L = uLights[i];
@@ -208,12 +214,12 @@ const fragment = /* glsl */ `
       float dl2 = dot(toL, toL);
       if (dl2 > 36000.0) continue;
       float r = max(dot(R, toL * inversesqrt(max(dl2, 0.01))), 0.0);
-      if (r > 0.68) {
+      if (r > 0.65) {
         float r2 = r * r;
         float r4 = r2 * r2;
         float r8 = r4 * r4;
         float r40 = r8 * r8 * r8 * r8 * r8;
-        float streak = r40 * 1.45 + pow(r, 380.0) * 2.5;
+        float streak = r40 * 1.65 + pow(r, 280.0) * 3.0;
         col += uLightCols[i] * L.w * streak / (1.0 + dl2 * 0.0012);
       }
     }

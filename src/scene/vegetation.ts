@@ -169,9 +169,9 @@ export function makeGrove(data: Grove, center: number) {
     color: new Color(0xffffff),
     vertexColors: true,
     side: DoubleSide,
-    roughness: 0.90,
+    roughness: 0.92,
     metalness: 0.0,
-    envMapIntensity: 0.36,
+    envMapIntensity: 0.20,
     alphaTest: 0.24,
     alphaToCoverage: false,
     emissive: new Color(0x000000),
@@ -208,9 +208,9 @@ export function makeGrove(data: Grove, center: number) {
           "#include <color_vertex>",
           `#include <color_vertex>
            #ifdef USE_INSTANCING_COLOR
-             vec3 instCol = clamp(instanceColor.xyz, vec3(0.45), vec3(1.02));
+             vec3 instCol = clamp(instanceColor.xyz, vec3(0.45), vec3(0.88));
              float instLuma = dot(instCol, vec3(0.2126, 0.7152, 0.0722));
-             instCol = mix(instCol, instCol * (0.78 / max(instLuma, 0.001)), smoothstep(0.78, 1.0, instLuma));
+             instCol = mix(instCol, instCol * (0.76 / max(instLuma, 0.001)), smoothstep(0.74, 0.88, instLuma));
              vColor.xyz = mix(vec3(1.0), instCol, 0.38);
            #endif`,
         );
@@ -231,7 +231,7 @@ export function makeGrove(data: Grove, center: number) {
         .replace(
           "#include <color_fragment>",
           `#include <color_fragment>
-           diffuseColor.rgb = max(diffuseColor.rgb * 1.26, vec3(0.0));
+           diffuseColor.rgb = max(diffuseColor.rgb * 1.08, vec3(0.0));
            diffuseColor.rgb *= mix(0.66, 1.0, vLocalY);`,
         )
         .replace(
@@ -244,12 +244,13 @@ export function makeGrove(data: Grove, center: number) {
         .replace(
           "#include <lights_fragment_end>",
           `#include <lights_fragment_end>
-           reflectedLight.directSpecular *= 0.14;
-           reflectedLight.indirectSpecular *= 0.14;
+           reflectedLight.directSpecular *= 0.06;
+           reflectedLight.indirectSpecular *= 0.06;
            #if ( NUM_DIR_LIGHTS > 0 )
-             float backSss = pow(saturate(dot(geometryViewDir, -directionalLights[0].direction)), 4.0);
+             float sunHigh = smoothstep(0.08, 0.30, dot(directionalLights[0].direction, viewUp));
+             float backSss = pow(saturate(dot(geometryViewDir, -directionalLights[0].direction)), 4.0) * sunHigh;
              vec3 sssLight = min(directionalLights[0].color, vec3(1.8));
-             reflectedLight.directDiffuse += diffuseColor.rgb * sssLight * vec3(0.24, 0.42, 0.06) * backSss * RECIPROCAL_PI;
+             reflectedLight.directDiffuse += diffuseColor.rgb * sssLight * vec3(0.14, 0.24, 0.03) * backSss * RECIPROCAL_PI;
            #endif`,
         );
   };
@@ -302,7 +303,7 @@ function detailSurface(g: Group, m: InstancedMesh, near: InstancedMesh, maps: Fo
     }
     const fans = new InstancedMesh(scanGeometry(`${m.name}_canopy`), mat, 0);
     fans.name = "leaves";
-    fans.castShadow = true;
+    fans.castShadow = false;
     fans.receiveShadow = false;
     fans.boundingSphere = near.boundingSphere;
     fans.instanceMatrix = near.instanceMatrix;
@@ -319,7 +320,7 @@ function splitNear(g: Group, m: InstancedMesh, eye: Vector3, tier: number, maps:
   const total = poses.length / 16;
   const treeInst = isTree(m.name);
   const range = treeInst
-    ? [65, 115, 165, 210][tier]
+    ? [45, 72, 105, 140][tier]
     : [46, 62, 82, 100][tier] * (meta.small ? 0.62 : m.name === "rocks" ? 0.72 : 1);
   let near: InstancedMesh | undefined = meta.detail;
   let midCount = 0;
@@ -358,7 +359,7 @@ function splitNear(g: Group, m: InstancedMesh, eye: Vector3, tier: number, maps:
     if (near.children.length) {
       const fans = near.children[0] as InstancedMesh;
       fans.count = nearCount;
-      fans.castShadow = tier >= 1;
+      fans.castShadow = false;
       fans.receiveShadow = false;
     }
     near.instanceMatrix.needsUpdate = near.instanceColor!.needsUpdate = true;

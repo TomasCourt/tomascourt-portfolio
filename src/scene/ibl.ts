@@ -21,7 +21,7 @@ export interface IBLHandle {
   dispose(): void;
 }
 
-const PRESET_S = [40, 650, 1200, 1840, 2320, 2800] as const;
+const PRESET_S = [40, 650, 1200, 1520, 1840, 2140, 2420, 2720] as const;
 
 const SKY_VERT = /* glsl */ `
   varying vec3 vDir;

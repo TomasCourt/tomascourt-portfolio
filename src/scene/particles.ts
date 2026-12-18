@@ -216,16 +216,17 @@ const mistSheetFragment = /* glsl */ `
     float alpha = edge * wisps * hFade * camFade * vParams.z;
     if (alpha <= 0.003) discard;
 
-    // Henyey-Greenstein sun forward scattering through morning/twilight river mist
+    // Henyey-Greenstein sun forward scattering (clamped <= 0.18 so sunset never washes trees pale)
     vec3 viewDir = toFrag / max(dist, 0.001);
     float cosTheta = max(dot(viewDir, uSunDir), 0.0);
-    float g = 0.68;
-    float denom = max(1.0 + g * g - 2.0 * g * cosTheta, 0.08);
-    float fwd = clamp((1.0 - g * g) / (4.0 * 3.14159 * denom * sqrt(denom)) * 0.42, 0.0, 1.2);
-    float sunUp = smoothstep(-0.15, 0.12, uSunDir.y) * (1.0 - uNight * 0.65);
+    float g = 0.66;
+    float denom = max(1.0 + g * g - 2.0 * g * cosTheta, 0.10);
+    float fwd = (1.0 - g * g) / (4.0 * 3.14159 * denom * sqrt(denom));
+    float sunUp = smoothstep(-0.15, 0.14, uSunDir.y) * (1.0 - uNight * 0.72);
+    float scatter = clamp(fwd * sunUp * 0.14, 0.0, 0.18);
 
-    vec3 baseCol = mix(uFogColor, vec3(0.84, 0.89, 0.96), 0.24 * (1.0 - uNight * 0.5));
-    vec3 col = baseCol + uSunColor * fwd * sunUp * 0.58;
+    vec3 baseCol = mix(uFogColor, vec3(0.84, 0.89, 0.96), 0.22 * (1.0 - uNight * 0.6));
+    vec3 col = baseCol + uSunColor * scatter;
     gl_FragColor = vec4(col, alpha);
   }
 `;
@@ -461,10 +462,11 @@ export class Particles {
       const bank = (r() < 0.5 ? -1 : 1) * (hw * 0.45 + r() * 14);
       specs.push({ s, v: bank, yOff: 1.0 + r() * 2.2, w: hw * 3.4, l: 64 + r() * 28, fadeH: 7, density: 0.23 });
     }
-    // #proyectos blue-hour twilight canyon mist
-    for (let s = 1660; s <= 2160; s += 52) {
+    // #proyectos .. #pitches soft twilight canyon mist (kept gentle so sunset trees stay rich)
+    for (let s = 1620; s <= 2460; s += 56) {
       const hw = Math.max(18, halfWidth(s));
-      specs.push({ s, v: (r() - 0.5) * 16, yOff: 1.2 + r() * 2.6, w: hw * 3.8, l: 68 + r() * 30, fadeH: 8, density: 0.28 });
+      const sunsetFade = s > 2050 ? 0.10 : 0.14;
+      specs.push({ s, v: (r() - 0.5) * 16, yOff: 1.2 + r() * 2.4, w: hw * 3.6, l: 64 + r() * 28, fadeH: 8, density: sunsetFade });
     }
     // #contacto sea-cliff base spray veil
     for (let s = 2645; s <= 2845; s += 38) {

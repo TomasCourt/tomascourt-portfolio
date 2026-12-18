@@ -37,14 +37,14 @@ const KEYS: Key[] = [
   { s: 520, elev: 18.0, az: 52, zenith: "#214b92", horizon: "#e8d0b5", ground: "#232920", fog: "#8fa0b0", fogNear: 185, fogFar: 1480, sun: "#ffe0b3", sunI: 3.62, hemiSky: "#4f72a8", hemiGround: "#242920", hemiI: 0.48, deep: "#0a2330", shallow: "#1e545a", stars: 0, night: 0, exposure: 1.06 },
   { s: 1150, elev: 14.5, az: 126, zenith: "#1f4b96", horizon: "#f0caa0", ground: "#242820", fog: "#95a1b0", fogNear: 205, fogFar: 1520, sun: "#ffe4bd", sunI: 3.85, hemiSky: "#4f72a8", hemiGround: "#252820", hemiI: 0.48, deep: "#0a2330", shallow: "#1f555c", stars: 0, night: 0, exposure: 1.06 },
   // #proyectos (s=1720..1960): Studio Ghibli Blue-Hour Lantern Twilight
-  { s: 1720, elev: 4.5, az: 158, zenith: "#1a295c", horizon: "#e89868", ground: "#1a1b2a", fog: "#4d4368", fogNear: 145, fogFar: 1120, sun: "#ffae6e", sunI: 2.05, hemiSky: "#425894", hemiGround: "#222332", hemiI: 0.60, deep: "#0a1c2e", shallow: "#1b3f50", stars: 0.12, night: 0.42, exposure: 1.08 },
-  { s: 1880, elev: 3.2, az: 166, zenith: "#121e4a", horizon: "#e6895a", ground: "#181a28", fog: "#3d385e", fogNear: 135, fogFar: 1050, sun: "#ff9d62", sunI: 1.65, hemiSky: "#425a96", hemiGround: "#222434", hemiI: 0.64, deep: "#081728", shallow: "#183649", stars: 0.24, night: 0.52, exposure: 1.09 },
-  // #pitches (s=2200..2520): vivid ember sunset with lifted cobalt shadow fill (no dead-zone crush)
-  { s: 2200, elev: 3.0, az: 176, zenith: "#141942", horizon: "#ff8444", ground: "#221d2e", fog: "#5e3e58", fogNear: 120, fogFar: 980, sun: "#ff9454", sunI: 2.45, hemiSky: "#4b5e9c", hemiGround: "#2b2334", hemiI: 0.72, deep: "#0b1828", shallow: "#1a3346", stars: 0.14, night: 0.42, exposure: 1.10 },
-  { s: 2400, elev: 2.0, az: 182, zenith: "#12183f", horizon: "#f07c4a", ground: "#221e30", fog: "#4d3b5c", fogNear: 118, fogFar: 950, sun: "#ff9252", sunI: 2.05, hemiSky: "#4d63a6", hemiGround: "#2d2638", hemiI: 0.78, deep: "#091729", shallow: "#183044", stars: 0.34, night: 0.50, exposure: 1.12 },
-  { s: 2560, elev: -4.5, az: 188, zenith: "#11183d", horizon: "#c2644e", ground: "#1c1c2e", fog: "#363052", fogNear: 115, fogFar: 920, sun: "#ff8f5c", sunI: 0.55, hemiSky: "#4860a0", hemiGround: "#232538", hemiI: 0.72, deep: "#081426", shallow: "#16293d", stars: 0.62, night: 0.76, exposure: 1.14 },
+  { s: 1720, elev: 4.5, az: 158, zenith: "#1a295c", horizon: "#e89868", ground: "#1a1b2a", fog: "#4d4368", fogNear: 145, fogFar: 1120, sun: "#ffae6e", sunI: 2.05, hemiSky: "#425894", hemiGround: "#222332", hemiI: 0.60, deep: "#0a1c2e", shallow: "#1b3f50", stars: 0.12, night: 0.34, exposure: 1.08 },
+  { s: 1880, elev: 3.2, az: 166, zenith: "#121e4a", horizon: "#e6895a", ground: "#181a28", fog: "#3d385e", fogNear: 135, fogFar: 1050, sun: "#ff9d62", sunI: 1.65, hemiSky: "#425a96", hemiGround: "#222434", hemiI: 0.64, deep: "#081728", shallow: "#183649", stars: 0.24, night: 0.48, exposure: 1.09 },
+  // #pitches (s=2200..2560): vivid ember sunset with lifted cobalt shadow fill (monotone night, no flicker)
+  { s: 2200, elev: 2.6, az: 176, zenith: "#141942", horizon: "#ff8444", ground: "#221d2e", fog: "#5e3e58", fogNear: 120, fogFar: 980, sun: "#ff9454", sunI: 2.35, hemiSky: "#4b5e9c", hemiGround: "#2b2334", hemiI: 0.72, deep: "#0b1828", shallow: "#1a3346", stars: 0.18, night: 0.58, exposure: 1.10 },
+  { s: 2400, elev: 1.6, az: 182, zenith: "#12183f", horizon: "#f07c4a", ground: "#221e30", fog: "#4d3b5c", fogNear: 118, fogFar: 950, sun: "#ff9252", sunI: 1.95, hemiSky: "#4d63a6", hemiGround: "#2d2638", hemiI: 0.78, deep: "#091729", shallow: "#183044", stars: 0.36, night: 0.68, exposure: 1.12 },
+  { s: 2560, elev: -4.5, az: 188, zenith: "#11183d", horizon: "#c2644e", ground: "#1c1c2e", fog: "#363052", fogNear: 115, fogFar: 920, sun: "#ff8f5c", sunI: 0.55, hemiSky: "#4860a0", hemiGround: "#232538", hemiI: 0.72, deep: "#081426", shallow: "#16293d", stars: 0.62, night: 0.82, exposure: 1.14 },
   // #contacto (s=2700..2900): moonlit marine cobalt, lifted shadow detail
-  { s: 2700, elev: -14, az: 196, zenith: "#0d1838", horizon: "#263866", ground: "#161f30", fog: "#182b4d", fogNear: 115, fogFar: 940, sun: "#ff9a6a", sunI: 0, hemiSky: "#4c6ca8", hemiGround: "#243044", hemiI: 0.74, deep: "#09192e", shallow: "#172e48", stars: 0.90, night: 0.92, exposure: 1.18 },
+  { s: 2700, elev: -14, az: 196, zenith: "#0d1838", horizon: "#263866", ground: "#161f30", fog: "#182b4d", fogNear: 115, fogFar: 940, sun: "#ff9a6a", sunI: 0, hemiSky: "#4c6ca8", hemiGround: "#243044", hemiI: 0.74, deep: "#09192e", shallow: "#172e48", stars: 0.90, night: 0.94, exposure: 1.18 },
   { s: 2900, elev: -20, az: 202, zenith: "#0b1533", horizon: "#22345f", ground: "#141c2c", fog: "#182b4d", fogNear: 115, fogFar: 940, sun: "#ff9a6a", sunI: 0, hemiSky: "#4c6ca8", hemiGround: "#243044", hemiI: 0.74, deep: "#09182c", shallow: "#162c46", stars: 1, night: 1, exposure: 1.18 },
 ];
 
@@ -104,23 +104,17 @@ export function sampleAtmosphere(s: number, out: Atmosphere): Atmosphere {
 
   dirFrom(out.elev, out.az, out.sunDir);
   dirFrom(34, 210, out.moonDir);
-  // Smooth crossfade between sunset sun key and moonlit key with zero dark dead-zone
+  // Continuous C1 crossfade between sunset sun key and moonlit key (zero binary snap or flicker)
   const sunUp = smoothstep(-3.5, 4.5, out.elev);
+  const sunBlend = smoothstep(-3.0, 5.5, out.elev);
   const sunKeyI = out.sunI * sunUp;
   const moonKeyI = 1.05 * out.night;
-  const useSun = smoothstep(0.05, 0.55, sunUp) * (sunKeyI >= moonKeyI * 0.65 ? 1 : 0);
-  if (useSun > 0.02) {
-    out.lightDir.copy(out.sunDir);
-    if (out.lightDir.y < 0.08) out.lightDir.y = 0.08;
-    out.lightDir.normalize();
-    out.lightColor.copy(out.sun).lerp(MOON_COLOR, (1 - useSun) * 0.35);
-    out.lightI = Math.max(sunKeyI, moonKeyI * 0.72);
-  } else {
-    out.lightDir.copy(out.moonDir);
-    out.lightColor.copy(MOON_COLOR);
-    out.lightI = Math.max(moonKeyI, 0.45);
-  }
-  // Reaches ~0.90 at blue hour (night = 0.52) so lanterns & reflections sing immediately
+  out.lightDir.lerpVectors(out.moonDir, out.sunDir, sunBlend);
+  if (out.lightDir.y < 0.10) out.lightDir.y = 0.10;
+  out.lightDir.normalize();
+  out.lightColor.copy(MOON_COLOR).lerp(out.sun, sunBlend);
+  out.lightI = Math.max(0.55, sunKeyI * sunBlend + moonKeyI * (1 - sunBlend));
+  // Reaches ~0.90 at blue hour (night = 0.48) so lanterns & reflections sing immediately
   out.lamps = smoothstep(0.03, 0.64, out.night);
   return out;
 }
