@@ -20,9 +20,9 @@ const vertex = /* glsl */ `
   varying vec3 vColor;
   void main() {
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
-    float flicker = 0.88 + 0.12 * sin(uTime * (2.0 + aPhase * 3.0) + aPhase * 40.0);
+    float flicker = 0.89 + 0.11 * sin(uTime * (1.8 + aPhase * 2.8) + aPhase * 40.0);
     vColor = aColor * uLevel * (aPhase < 0.0 ? 1.0 : flicker);
-    gl_PointSize = aSize * uScale / -mv.z;
+    gl_PointSize = clamp(aSize * 1.12 * uScale / max(-mv.z, 1.0), 0.0, 180.0);
     gl_Position = projectionMatrix * mv;
   }
 `;
@@ -33,9 +33,13 @@ const fragment = /* glsl */ `
     vec2 c = gl_PointCoord - 0.5;
     float r = length(c) * 2.0;
     if (r > 1.0) discard;
-    float core = exp(-r * r * 18.0);
-    float halo = exp(-r * r * 3.2) * 0.35;
-    gl_FragColor = vec4(vColor * (core + halo), 1.0);
+    // Smooth zero-derivative window kills hard circular disc edge on bright lamps & lighthouse
+    float w = 1.0 - r * r;
+    float softWindow = w * w;
+    float core = exp(-r * r * 24.0) * 1.15;
+    float mid = exp(-r * r * 8.0) * 0.30;
+    float halo = exp(-r * r * 3.8) * 0.14;
+    gl_FragColor = vec4(vColor * (core + mid + halo) * softWindow, 1.0);
   }
 `;
 

@@ -1,6 +1,7 @@
 // C++20 WebAssembly asset & procedural world engine loader and bridge.
 import { BufferAttribute, BufferGeometry } from "three";
 import type { Zone } from "./river";
+import { initScanPack, isScanPackReady } from "./scanPack";
 import type { Quality } from "./terrain";
 
 export const SPECIMEN_KEYS = [
@@ -60,48 +61,51 @@ function makeImports() {
 }
 
 export function isWasmReady(): boolean {
-  return wasm !== null;
+  return wasm !== null && isScanPackReady();
 }
 
-export async function initWasmAssets(): Promise<void> {
+async function initWasmOnly(): Promise<void> {
   if (wasm) return;
-  if (loading) return loading;
-  loading = (async () => {
-    let instance: WebAssembly.Instance;
-    const imports = makeImports();
-    const nodeProc = (globalThis as {
-      process?: { versions?: { node?: string }; getBuiltinModule?: (id: string) => Record<string, (...args: any[]) => any> };
-    }).process;
-    if (nodeProc?.versions?.node && nodeProc.getBuiltinModule) {
-      const { readFileSync } = nodeProc.getBuiltinModule("node:fs");
-      const { resolve } = nodeProc.getBuiltinModule("node:path");
-      const bytes = readFileSync(resolve("public/wasm/river_assets.wasm"));
-      const mod = await WebAssembly.instantiate(bytes, imports);
-      instance = mod.instance;
-    } else {
-      const res = await fetch("/wasm/river_assets.wasm");
-      if (!res.ok) throw new Error(`Failed to fetch river_assets.wasm: ${res.status}`);
-      if (WebAssembly.instantiateStreaming) {
-        try {
-          const mod = await WebAssembly.instantiateStreaming(res, imports);
-          instance = mod.instance;
-        } catch {
-          const fallback = await fetch("/wasm/river_assets.wasm");
-          const bytes = await fallback.arrayBuffer();
-          const mod = await WebAssembly.instantiate(bytes, imports);
-          instance = mod.instance;
-        }
-      } else {
-        const bytes = await res.arrayBuffer();
+  let instance: WebAssembly.Instance;
+  const imports = makeImports();
+  const nodeProc = (globalThis as {
+    process?: { versions?: { node?: string }; getBuiltinModule?: (id: string) => Record<string, (...args: any[]) => any> };
+  }).process;
+  if (nodeProc?.versions?.node && nodeProc.getBuiltinModule) {
+    const { readFileSync } = nodeProc.getBuiltinModule("node:fs");
+    const { resolve } = nodeProc.getBuiltinModule("node:path");
+    const bytes = readFileSync(resolve("public/wasm/river_assets.wasm"));
+    const mod = await WebAssembly.instantiate(bytes, imports);
+    instance = mod.instance;
+  } else {
+    const res = await fetch("/wasm/river_assets.wasm");
+    if (!res.ok) throw new Error(`Failed to fetch river_assets.wasm: ${res.status}`);
+    if (WebAssembly.instantiateStreaming) {
+      try {
+        const mod = await WebAssembly.instantiateStreaming(res, imports);
+        instance = mod.instance;
+      } catch {
+        const fallback = await fetch("/wasm/river_assets.wasm");
+        const bytes = await fallback.arrayBuffer();
         const mod = await WebAssembly.instantiate(bytes, imports);
         instance = mod.instance;
       }
+    } else {
+      const bytes = await res.arrayBuffer();
+      const mod = await WebAssembly.instantiate(bytes, imports);
+      instance = mod.instance;
     }
-    const exports = instance.exports as unknown as WasmExports;
-    exports._initialize?.();
-    exports.wasm_init_world();
-    wasm = exports;
-  })();
+  }
+  const exports = instance.exports as unknown as WasmExports;
+  exports._initialize?.();
+  exports.wasm_init_world();
+  wasm = exports;
+}
+
+export async function initWasmAssets(): Promise<void> {
+  if (isWasmReady()) return;
+  if (loading) return loading;
+  loading = Promise.all([initWasmOnly(), initScanPack()]).then(() => {});
   return loading;
 }
 

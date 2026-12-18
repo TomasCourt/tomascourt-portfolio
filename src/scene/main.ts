@@ -2,7 +2,7 @@
 // the river) and gets told when something in the world is clicked.
 
 import {
-  ACESFilmicToneMapping,
+  AgXToneMapping,
   DirectionalLight,
   Fog,
   HemisphereLight,
@@ -12,18 +12,22 @@ import {
   SRGBColorSpace,
   Vector2, Vector3, Frustum, Matrix4,
   WebGLRenderer, TextureLoader,
-  InstancedMesh, PCFShadowMap, Group, Mesh, Texture, Material, WebGLRenderTarget, HalfFloatType, BufferGeometry, BufferAttribute,
+  InstancedMesh, PCFSoftShadowMap, Group, Mesh, Texture, Material, WebGLRenderTarget, HalfFloatType, BufferGeometry, BufferAttribute,
 } from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
+import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { createAtmosphere, sampleAtmosphere } from "./atmosphere";
 import { CameraRig } from "./camera";
 import { FrameClock } from "./frameClock";
 import { GlowField } from "./glow";
+import { createIBL } from "./ibl";
 import { Landmarks, lighthouseV, registerZones, type PickType, type SceneData } from "./landmarks";
+import { smoothstep } from "./math";
 import { Particles } from "./particles";
+import { disposeSharedScanTextures, ensureScanTextures } from "./scanPack";
 import { createSky, updateSky } from "./sky";
 import { textureTerrain, terrainJobs, createTerrainMaterial, type Quality } from "./terrain";
 import { S_MIN, terrainZones, frameAt, waterLevel } from "./river";
@@ -47,6 +51,39 @@ export interface SceneHandle {
 
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 
+const FilmicGradeShader = {
+  uniforms: {
+    tDiffuse: { value: null as Texture | null },
+    uTime: { value: 0 },
+  },
+  vertexShader: /* glsl */ `
+    varying vec2 vUv;
+    void main() {
+      vUv = uv;
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    }
+  `,
+  fragmentShader: /* glsl */ `
+    uniform sampler2D tDiffuse;
+    uniform float uTime;
+    varying vec2 vUv;
+    void main() {
+      vec4 texel = texture2D(tDiffuse, vUv);
+      vec3 col = max(texel.rgb, vec3(0.0));
+      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      float sLuma = pow(max(luma, 0.0001), 1.0 / 2.2);
+      col = max(mix(vec3(luma), col, 1.06), vec3(0.0));
+      col *= mix(vec3(0.95, 0.99, 1.05), vec3(1.04, 1.01, 0.96), smoothstep(0.18, 0.82, sLuma));
+      col *= mix(0.97, 1.05, smoothstep(0.12, 0.72, sLuma));
+      vec2 d = vUv - 0.5;
+      col *= 1.0 - dot(d, d) * 0.20;
+      float n = fract(sin(dot(gl_FragCoord.xy + fract(uTime * 13.7) * 137.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
+      col += n * 0.008 * max(luma, 0.02);
+      gl_FragColor = vec4(max(col, vec3(0.0)), texel.a);
+    }
+  `,
+};
+
 export function detectQuality(): Quality {
   const coarse = matchMedia("(pointer: coarse)").matches;
   const small = Math.min(screen.width, screen.height) < 700;
@@ -61,7 +98,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const floor = mobile ? 0 : 1;
   let tier = mobile ? 1 : window.devicePixelRatio > 1.5 ? 3 : 2;
   try {
-    const saved = sessionStorage.getItem("river-quality-v2");
+    const saved = sessionStorage.getItem("river-quality-v3");
     if (saved && /^[0-3]$/.test(saved)) tier = Math.max(floor, Math.min(tier, Number(saved)));
   } catch { /* storage may be blocked */ }
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -69,15 +106,17 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
 
   const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "default" });
   const limit = (inMotion: boolean) => {
-    const pixels = [480000, 960000, 1840000, 3000000][tier] * (inMotion ? 0.82 : 1);
-    return Math.min(window.devicePixelRatio || 1, [1, 1.25, 1.5, 2][tier],
+    void inMotion;
+    const pixels = [580000, 1296000, 1950000, 2900000][tier];
+    return Math.min(window.devicePixelRatio || 1, [1, 1, 1.25, 1.5][tier],
       Math.sqrt(pixels / Math.max(1, innerWidth * innerHeight)));
   };
   let dpr = limit(false);
   renderer.setPixelRatio(dpr);
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.outputColorSpace = SRGBColorSpace;
-  renderer.toneMapping = ACESFilmicToneMapping;
+  renderer.toneMapping = AgXToneMapping;
+  renderer.toneMappingExposure = 1.05;
 
   const scene = new Scene();
   scene.fog = new Fog(0xffffff, 60, 900);
@@ -180,18 +219,40 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const lights = new WaterLights();
   let invalid = true;
   const invalidate = () => { invalid = true; };
+  const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+  const applyAniso = (t?: Texture) => {
+    if (!t || t.anisotropy === maxAniso) return;
+    t.anisotropy = maxAniso;
+    if (t.image) t.needsUpdate = true;
+  };
   const maps: ForestMaps = {};
-  const soil = textureTerrain(terrainMaterial,() => { maps.ground=soil; invalidate(); });
-  const foliage = new TextureLoader().load("/media/river-leaves.webp", t => {
-    t.colorSpace=SRGBColorSpace;
-    maps.leaves=t;
+  const { ground: soil, pbr: soilPbr } = textureTerrain(terrainMaterial, () => {
+    applyAniso(soil);
+    applyAniso(soilPbr);
+    maps.ground = soil;
     invalidate();
   });
-  const silhouettes = new TextureLoader().load("/media/river-silhouettes.webp", t => {
+  applyAniso(soil);
+  applyAniso(soilPbr);
+  maps.ground = soil;
+  const scanTex = ensureScanTextures(() => {
+    applyAniso(scanTex.scans);
+    applyAniso(scanTex.scansPbr);
+    applyAniso(scanTex.leaves);
+    maps.leaves = scanTex.leaves;
+    invalidate();
+  });
+  applyAniso(scanTex.scans);
+  applyAniso(scanTex.scansPbr);
+  applyAniso(scanTex.leaves);
+  maps.leaves = scanTex.leaves;
+  const silhouettes = new TextureLoader().load("/media/river-silhouettes.webp", (t) => {
     t.colorSpace = SRGBColorSpace;
+    applyAniso(t);
     maps.silhouettes = t;
     invalidate();
   });
+  applyAniso(silhouettes);
   const landmarks = new Landmarks(data, glow, lights, quality, invalidate);
   scene.add(landmarks.group);
   landmarks.group.traverse(o => {
@@ -211,47 +272,63 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const particles = new Particles(quality);
   scene.add(particles.group);
   const sky = createSky();
+  sky.layers.enable(1);
   scene.add(sky);
 
   const key = new DirectionalLight(0xffffff, 2);
   key.layers.enable(1);
   scene.add(key, key.target);
   // Only nearby casters enter the sun pass. Snap its origin to avoid crawl.
-  renderer.shadowMap.enabled = !mobile;
-  renderer.shadowMap.type = PCFShadowMap;
+  renderer.shadowMap.enabled = !mobile && tier >= 1;
+  renderer.shadowMap.type = PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
-  key.shadow.mapSize.setScalar(tier === 3 ? 1024 : 512);
-  Object.assign(key.shadow.camera,{left:-76,right:76,top:76,bottom:-76,near:1,far:850});
+  key.shadow.mapSize.setScalar(tier >= 3 ? 2048 : 1024);
+  Object.assign(key.shadow.camera, { left: -54, right: 54, top: 54, bottom: -54, near: 1, far: 850 });
   key.shadow.camera.updateProjectionMatrix();
-  key.shadow.normalBias = 0.17;
-  key.shadow.bias = -0.00035;
-  key.shadow.intensity = 0.47;
-  let shadowTime = -Infinity;
+  key.shadow.normalBias = 0.08;
+  key.shadow.bias = -0.00025;
+  key.shadow.intensity = 0.86;
   let shadowS = -Infinity;
   const hemi = new HemisphereLight(0xffffff, 0x444444, 1);
   scene.add(hemi);
   hemi.layers.enable(1);
+  const ibl = createIBL(renderer);
   progress(0.9);
 
   let composer: EffectComposer | null = null;
   let bloom: UnrealBloomPass | null = null;
-  const canBloom = !mobile && renderer.capabilities.maxSamples >= 2 && renderer.extensions.has("EXT_color_buffer_float");
-  const bloomRatio = () => Math.min(dpr, Math.sqrt(1250000 / Math.max(1,innerWidth*innerHeight)));
+  let gradePass: ShaderPass | null = null;
+  const canBloom = !mobile && renderer.extensions.has("EXT_color_buffer_float");
+  const bloomRatio = () => dpr;
+  const fitBloom = (w: number, h: number) => {
+    if (!bloom) return;
+    const bw = Math.max(1, Math.round(w * 0.5));
+    const bh = Math.max(1, Math.round(h * 0.5));
+    bloom.resolution.set(bw, bh);
+    bloom.setSize(bw, bh);
+  };
   function initBloom() {
-    const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType, samples: 2 });
+    const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType });
     composer = new EffectComposer(renderer, target);
     composer.addPass(new RenderPass(scene, camera));
-    bloom = new UnrealBloomPass(new Vector2(window.innerWidth, window.innerHeight), 0.5, 0.55, 0.86);
+    const bw = Math.max(1, Math.round(innerWidth * 0.5));
+    const bh = Math.max(1, Math.round(innerHeight * 0.5));
+    bloom = new UnrealBloomPass(new Vector2(bw, bh), 0.22, 0.55, 0.92);
     composer.addPass(bloom);
+    gradePass = new ShaderPass(FilmicGradeShader);
+    composer.addPass(gradePass);
     composer.addPass(new OutputPass());
     composer.setPixelRatio(bloomRatio());
-    composer.setSize(innerWidth,innerHeight);
+    composer.setSize(innerWidth, innerHeight);
+    fitBloom(innerWidth, innerHeight);
   }
 
   const rig = new CameraRig(camera, landmarks.pois);
   const atmo = createAtmosphere();
 
   let moving = false;
+  let prevW = 0;
+  let prevH = 0;
   const resize = () => {
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -261,8 +338,17 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     dpr = limit(moving);
     renderer.setPixelRatio(dpr);
     renderer.setSize(w, h, false);
-    composer?.setSize(w, h);
-    composer?.setPixelRatio(bloomRatio());
+    if (composer) {
+      if (w === prevW && h === prevH) {
+        composer.setPixelRatio(bloomRatio());
+      } else {
+        composer.setPixelRatio(bloomRatio());
+        composer.setSize(w, h);
+      }
+      fitBloom(w, h);
+    }
+    prevW = w;
+    prevH = h;
   };
   resize();
   window.addEventListener("resize", resize);
@@ -445,7 +531,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
         }
       }
     }
-    sea.visible = rig.s > 1520;
+    sea.visible = rig.s > 1950;
     sampleAtmosphere(rig.s, atmo);
 
     const fog = scene.fog as Fog;
@@ -453,16 +539,22 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     fog.near = atmo.fogNear;
     fog.far = atmo.fogFar;
     waterRange(river,rig.s,fog.far);
-    renderer.toneMappingExposure = atmo.exposure;
+    renderer.toneMappingExposure = Math.max(1.02, Math.min(1.20, atmo.exposure * 1.02));
     key.color.copy(atmo.lightColor);
     key.intensity = atmo.lightI;
-    const sun = !mobile && tier >= 2 && atmo.night < 0.42;
+    const sun = !mobile && tier >= 1 && atmo.night < 0.64;
     const switched = key.castShadow !== sun;
     key.castShadow = sun;
-    if (sun && (switched || force || now - shadowTime > 100 || Math.abs(rig.s - shadowS) > 8)) {
-      shadowTime = now;
+    key.shadow.intensity = 0.86 * smoothstep(0.62, 0.28, atmo.night);
+    if (sun && (switched || force || Math.abs(rig.s - shadowS) > 10)) {
       shadowS = rig.s;
-      camera.getWorldDirection(key.target.position).multiplyScalar(36).add(camera.position).round();
+      camera.getWorldDirection(aim).multiplyScalar(38).add(camera.position);
+      const texel = 108 / key.shadow.mapSize.x;
+      key.target.position.set(
+        Math.round(aim.x / texel) * texel,
+        Math.round(aim.y / texel) * texel,
+        Math.round(aim.z / texel) * texel,
+      );
       renderer.shadowMap.needsUpdate = true;
     }
     if (!sun) key.target.position.copy(camera.position);
@@ -470,6 +562,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     hemi.color.copy(atmo.hemiSky);
     hemi.groundColor.copy(atmo.hemiGround);
     hemi.intensity = atmo.hemiI;
+    ibl.update(scene, rig.s, atmo, hemi);
 
     updateSky(sky, atmo, camera.position, time);
     updateWaterMaterial(water, atmo, time);
@@ -483,13 +576,13 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     waterSpeed += (Math.min(1, Math.abs(rig.s-oldS)/Math.max(0.01,dt*28))-waterSpeed)*Math.min(1,dt*5);
     oldS = rig.s;
     u.uWake.value = reduced || rig.s < 110 || rig.s > 2690 ? 0 : waterSpeed;
-    const mirror = !lost && tier >= 2 && !mobile && rig.s > 585;
+    const mirror = !lost && tier >= 3 && !mobile && rig.s > 520;
     u.uReflect.value = mirror ? 1 : 0;
-    if (mirror && (force || now-reflectedAt > 65 || Math.abs(reflectedS-rig.s)>4)) {
+    if (mirror && (force || now - reflectedAt > 85 || Math.abs(reflectedS - rig.s) > 6)) {
       reflectedAt = now;
       reflectedS = rig.s;
       const plane = waterLevel(Math.min(2690,rig.s));
-      const factor = tier === 3 ? 0.42 : 0.26;
+      const factor = 0.36;
       reflection.setSize(Math.max(1,Math.round(buffer.x*factor)),Math.max(1,Math.round(bufferH*factor)));
       reflected.position.copy(camera.position);
       reflected.position.y = 2*plane - camera.position.y;
@@ -513,14 +606,16 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     }
     glow.update(time, 0.35 + 0.75 * atmo.lamps, bufferH, camera.fov);
     particles.update(time, bufferH / 2 / Math.tan((camera.fov * Math.PI) / 360), atmo.lamps, rig.s);
-    if (!composer && canBloom && tier >= 2 && atmo.lamps > 0.01) initBloom();
-    if (composer && (atmo.lamps === 0 || tier < 2)) {
+    if (!composer && canBloom && tier >= 1) initBloom();
+    if (composer && tier < 1) {
       composer.passes.forEach(p => p.dispose());
       composer.dispose();
       composer = null;
       bloom = null;
+      gradePass = null;
     }
-    if (bloom) bloom.strength = 0.42 + 0.35 * atmo.night;
+    if (bloom) bloom.strength = 0.22 + 0.14 * atmo.lamps + 0.08 * atmo.night;
+    if (gradePass) gradePass.uniforms.uTime.value = reduced ? 0 : time;
 
     if (hoverDirty && lastEvent) {
       hoverDirty = false;
@@ -528,8 +623,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       canvas.style.cursor = over ? "pointer" : "";
     }
 
-    if (composer && tier >= 2 && atmo.lamps > 0.04) {
-      if (bloom) bloom.strength *= Math.min(1, (atmo.lamps - 0.04) * 4);
+    if (composer && tier >= 1) {
       composer.render();
     } else renderer.render(scene, camera);
     if (!ready) {
@@ -580,8 +674,17 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       const before = tier;
       tier = clock.nextTier(fps, tier, mobile ? 1 : 3, floor);
       if (tier !== before) {
+        const shadowSize = tier >= 3 ? 2048 : 1024;
+        if (key.shadow.mapSize.x !== shadowSize) {
+          key.shadow.mapSize.setScalar(shadowSize);
+          key.shadow.dispose();
+          key.shadow.map = null;
+          shadowS = -Infinity;
+        }
         resize();
-        try { sessionStorage.setItem("river-quality-v2", String(tier)); } catch { /* optional */ }
+        if (tier >= 2) {
+          try { sessionStorage.setItem("river-quality-v3", String(tier)); } catch { /* optional */ }
+        }
       }
     }
   };
@@ -650,9 +753,11 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       water.uniforms.uRipples.value.dispose();
       composer?.passes.forEach(p => p.dispose());
       composer?.dispose();
-      if (!textures.has(foliage)) foliage?.dispose();
+      ibl.dispose();
+      disposeSharedScanTextures();
       if (!textures.has(silhouettes)) silhouettes?.dispose();
       soil?.dispose();
+      soilPbr?.dispose();
       reflection.dispose();
       key.shadow.dispose();
       renderer.dispose();

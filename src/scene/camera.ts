@@ -36,7 +36,7 @@ const waterForCamera = (s: number) => {
 
 /** Height above the water, by place on the river. */
 const HEIGHT: ReadonlyArray<readonly [number, number]> = [
-  [0, 17], [110, 11], [168, 15], [212, 8.5], [293, 14], [340, 9], [424, 14], [484, 8.5], [560, 11.5], [700, 10.5], [1600, 10], [1700, 7], [1900, 9], [2100,6.8], [2350, 10], [2490,8.4],
+  [0, 17], [110, 11], [168, 15], [212, 8.5], [293, 14], [340, 9], [424, 14], [484, 8.5], [560, 11.5], [700, 10.5], [1600, 9.6], [1700, 6.2], [1844, 6.4], [1950, 7.6], [2100, 6.8], [2350, 9.2], [2490, 8.0],
   [2650, 14], [2800, 19], [2930, 24],
 ];
 const BACK = 38;
@@ -113,7 +113,8 @@ export class CameraRig {
 
     const coast = smoothstep(2570, 2770, s);
     const portrait = 1 - smoothstep(0.65, 1.3, this.camera.aspect);
-    const camS = Math.max(s - BACK - coast * (s - 2690), HERO_AT);
+    const prox = keyed([[0, 0], [1620, 0], [1844, 14], [2080, 10], [2392, 8], [2580, 0]], s);
+    const camS = Math.max(s - (BACK - prox) - coast * (s - 2690), HERO_AT);
     const f = frameAt(camS);
     const R = halfWidth(camS);
     const wantLat = wSum > 0 ? -Math.min(R * 0.45, 7) * (side / wSum) : 0;
@@ -165,8 +166,8 @@ export class CameraRig {
       yaw = yawH + delta * turn;
       pitch = lerp(pitchH, pitch, turn);
     }
-    // Keep the subject above the reading area in portrait.
-    pitch -= portrait * keyed([[0,0.08],[100,0.02],[600,0.1],[1660,0.065],[1940,0.15],[2580,0.12],[2730,0]],s);
+    // Keep the subject above the reading area in portrait (phone & tablet).
+    pitch -= portrait * keyed([[0,0.08],[100,0.02],[600,0.125],[1220,0.135],[1660,0.075],[1940,0.15],[2580,0.12],[2730,0]],s);
     // Keep the lamp above the contact card, clear of the progress rail.
     const beacon = this.pois.find(p => p.s === S.mouth);
     if (coast && beacon) {
@@ -176,7 +177,7 @@ export class CameraRig {
       const bearing = Math.atan2(delta.x, delta.z) + offset;
       yaw += wrap(bearing - yaw) * coast;
       const lampPitch = Math.atan2(delta.y, Math.hypot(delta.x, delta.z) * Math.cos(offset));
-      pitch = lerp(pitch, lampPitch - Math.atan(half * lerp(0.51, 0.64, portrait)), coast);
+      pitch = lerp(pitch, lampPitch - Math.atan(half * lerp(0.46, 0.62, portrait)), coast);
     }
     if (!reducedMotion) {
       yaw -= this.px * 0.046;
