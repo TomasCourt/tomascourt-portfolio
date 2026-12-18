@@ -149,38 +149,42 @@ export function makeGrove(data: Grove, center: number) {
   const moving = createScanMaterial({
     kind: "foliage",
     wind: breeze,
-    roughness: 0.84,
-    tintWeight: 0.26,
-    alphaTest: 0.24,
-    normalScale: 0.55,
+    roughness: 0.90,
+    tintWeight: 0.30,
+    alphaTest: 0.28,
+    normalScale: 0.65,
   });
   const canopy = createScanMaterial({
     kind: "canopy",
     wind: breeze,
-    roughness: 0.84,
-    tintWeight: 0.28,
-    alphaTest: 0.24,
-    emissive: 0x0f1a0a,
-    emissiveIntensity: 0.04,
+    roughness: 0.94,
+    tintWeight: 0.34,
+    alphaTest: 0.32,
+    emissive: 0x000000,
+    emissiveIntensity: 0,
   });
 
   const card = new MeshStandardMaterial({
+    color: new Color(0xffffff),
     vertexColors: true,
     side: DoubleSide,
-    roughness: 0.90,
-    alphaTest: 0.24,
-    alphaToCoverage: true,
-    emissive: new Color(0x0f1a0a),
-    emissiveIntensity: 0.04,
+    roughness: 0.96,
+    metalness: 0.0,
+    envMapIntensity: 0.16,
+    alphaTest: 0.38,
+    alphaToCoverage: false,
+    emissive: new Color(0x000000),
+    emissiveIntensity: 0,
   });
   card.onBeforeCompile = (shader) => {
     shader.uniforms.uWind = breeze;
     shader.vertexShader =
-      "uniform float uWind;\n" +
+      "uniform float uWind;\nvarying float vLocalY;\n" +
       shader.vertexShader
         .replace(
           "#include <begin_vertex>",
           `#include <begin_vertex>
+           vLocalY = clamp((uv.y - floor(uv.y * 2.0) * 0.5 - 0.002) / 0.496, 0.0, 1.0);
            #ifdef USE_INSTANCING
              float phase = instanceMatrix[3].x * 0.14 + instanceMatrix[3].z * 0.06;
              float gust = sin(phase + uWind * 1.7) - sin(phase);
@@ -195,28 +199,35 @@ export function makeGrove(data: Grove, center: number) {
              vColor.xyz = mix(vec3(1.0), instanceColor.xyz, 0.36);
            #endif`,
         );
-    // Undo DoubleSide backface normal inversion so all 3 crossed planes light as one volumetric crown
-    shader.fragmentShader = shader.fragmentShader
-      .replace(
-        "#include <normal_fragment_maps>",
-        `#include <normal_fragment_maps>
-         float fdir = gl_FrontFacing ? 1.0 : -1.0;
-         normal *= fdir;
-         vec3 viewUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-         vec3 domeBias = normalize(viewUp + normalize(vViewPosition) * 0.24);
-         normal = normalize(mix(normal, domeBias, 0.55));`,
-      )
-      .replace(
-        "#include <lights_fragment_end>",
-        `#include <lights_fragment_end>
-         #ifdef RE_IndirectDiffuse
-           reflectedLight.indirectDiffuse += diffuseColor.rgb * irradiance * (0.08 * RECIPROCAL_PI);
-         #endif
-         #if ( NUM_DIR_LIGHTS > 0 )
-           float backLit = pow(saturate(dot(geometryViewDir, -directionalLights[0].direction) * 0.5 + 0.5), 1.6);
-           reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * vec3(1.04, 1.01, 0.80) * (0.07 + 0.08 * backLit) * RECIPROCAL_PI;
-         #endif`,
-      );
+    // Undo DoubleSide backface flip, blend toward spherized dome normal, apply vertical AO + backlit SSS
+    shader.fragmentShader =
+      "varying float vLocalY;\n" +
+      shader.fragmentShader
+        .replace(
+          "#include <color_fragment>",
+          `#include <color_fragment>
+           diffuseColor.rgb = pow(max(diffuseColor.rgb, vec3(0.0001)), vec3(0.82)) * 1.22;
+           diffuseColor.rgb *= mix(0.64, 1.0, vLocalY);`,
+        )
+        .replace(
+          "#include <normal_fragment_maps>",
+          `#include <normal_fragment_maps>
+           float fdir = gl_FrontFacing ? 1.0 : -1.0;
+           normal *= fdir;
+           vec3 viewUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+           vec3 domeBias = normalize(viewUp + normalize(vViewPosition) * 0.14);
+           normal = normalize(mix(normal, domeBias, 0.36));`,
+        )
+        .replace(
+          "#include <lights_fragment_end>",
+          `#include <lights_fragment_end>
+           reflectedLight.directSpecular *= 0.08;
+           reflectedLight.indirectSpecular *= 0.08;
+           #if ( NUM_DIR_LIGHTS > 0 )
+             float backSss = pow(saturate(dot(geometryViewDir, -directionalLights[0].direction)), 3.0);
+             reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * vec3(0.42, 0.56, 0.14) * backSss * RECIPROCAL_PI;
+           #endif`,
+        );
   };
 
   group.userData.treeMat = solid;
@@ -267,6 +278,8 @@ function detailSurface(g: Group, m: InstancedMesh, near: InstancedMesh, maps: Fo
     }
     const fans = new InstancedMesh(scanGeometry(`${m.name}_canopy`), mat, 0);
     fans.name = "leaves";
+    fans.castShadow = true;
+    fans.receiveShadow = false;
     fans.boundingSphere = near.boundingSphere;
     fans.instanceMatrix = near.instanceMatrix;
     fans.instanceColor = near.instanceColor;
@@ -280,7 +293,10 @@ function splitNear(g: Group, m: InstancedMesh, eye: Vector3, tier: number, maps:
   const meta = m.userData;
   const { poses, colors } = meta.source as Grove[number];
   const total = poses.length / 16;
-  const range = [46, 62, 82, 100][tier] * (meta.small ? 0.62 : m.name === "rocks" ? 0.72 : 1);
+  const treeInst = isTree(m.name);
+  const range = treeInst
+    ? [65, 115, 165, 210][tier]
+    : [46, 62, 82, 100][tier] * (meta.small ? 0.62 : m.name === "rocks" ? 0.72 : 1);
   let near: InstancedMesh | undefined = meta.detail;
   let midCount = 0;
   let nearCount = 0;
@@ -312,9 +328,15 @@ function splitNear(g: Group, m: InstancedMesh, eye: Vector3, tier: number, maps:
   if (near) {
     if (nearCount) detailSurface(g, m, near, maps);
     near.count = nearCount;
-    if (near.children.length) (near.children[0] as InstancedMesh).count = nearCount;
     near.visible = nearCount > 0;
-    near.castShadow = tier >= 2;
+    near.castShadow = treeInst ? tier >= 1 : tier >= 2;
+    near.receiveShadow = !treeInst;
+    if (near.children.length) {
+      const fans = near.children[0] as InstancedMesh;
+      fans.count = nearCount;
+      fans.castShadow = tier >= 1;
+      fans.receiveShadow = false;
+    }
     near.instanceMatrix.needsUpdate = near.instanceColor!.needsUpdate = true;
   }
 }

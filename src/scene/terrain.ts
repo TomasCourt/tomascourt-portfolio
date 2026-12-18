@@ -105,6 +105,8 @@ export const groundGLSL = /* glsl */ `
     vec2 qdy = dFdy(q);
     vec3 pdx = dFdx(p);
     vec3 pdy = dFdy(p);
+    float concav = -(dot(dFdx(wn), pdx) + dot(dFdy(wn), pdy));
+    float gully = smoothstep(0.01, 0.16, concav);
 
     // Smooth triplanar weights from interpolated world normal avoid flat triangle facet seams.
     vec3 weight = pow(abs(wn), vec3(4.0));
@@ -116,7 +118,7 @@ export const groundGLSL = /* glsl */ `
     float nTerrace = groundFbm(p.xz * 0.068 + vec2(3.7, -2.1));
     float nMeadow = groundFbm(p.xz * 0.19 - vec2(5.4, 8.2));
     float nSlope = groundFbm(mat2(0.707, -0.707, 0.707, 0.707) * p.xz * 0.026 + vec2(11.3, 4.7));
-    float nStrata = groundFbm(vec2(p.x * 0.055 + p.y * 0.035, p.z * 0.055 - p.y * 0.025));
+    float nStrata = groundFbm(vec2(p.x * 0.052 + p.y * 0.014, p.z * 0.052 - p.y * 0.012));
 
     float bX = clamp(biome.x * mix(1.0, 0.35 + 0.72 * smoothstep(0.32, 0.72, nTerrace), flatMask)
       - flatMask * 0.24 * smoothstep(0.46, 0.76, nMeadow), 0.0, 1.0);
@@ -272,22 +274,38 @@ export const groundGLSL = /* glsl */ `
     float wetBand = smoothstep(0.65, 0.94, biome.x) * (1.0 - smoothstep(0.14, 0.29, luma));
     outWet = clamp(wetBand, 0.0, 1.0);
 
-    vec3 rockBase = mix(base, vec3(0.19, 0.18, 0.21), rockBreak * 0.92);
-    // Subtle organic FBM mottling on hillside meadows & flat village terraces to erase grid bands
-    float hillPatch = mix(0.84, 1.12, nSlope * 0.65 + nStrata * 0.35);
+    vec3 rockBase = mix(base, vec3(0.14, 0.14, 0.16), rockBreak * 0.92);
+    // Replace chartreuse-olive turf with deep Patagonian moss-emerald & subalpine heath (perturbed p.y prevents contour stripes)
+    float isTurf = (1.0 - snow) * (1.0 - bX) * (1.0 - bY * 0.75);
+    vec3 mossEmerald = vec3(0.055, 0.132, 0.058);
+    vec3 alpineHeath = vec3(0.095, 0.118, 0.068);
+    float elevMix = smoothstep(65.0, 210.0, p.y + (nSlope - 0.5) * 46.0 + (nStrata - 0.5) * 26.0);
+    vec3 patagonianTurf = mix(mossEmerald, alpineHeath, clamp(smoothstep(0.26, 0.74, nSlope) * 0.58 + elevMix * 0.42, 0.0, 1.0));
+    rockBase = mix(rockBase, patagonianTurf, isTurf * 0.72);
+    // Patagonian slate-granite & mineral strata on alpine rock
+    vec3 alpineRock = mix(vec3(0.14, 0.14, 0.16), vec3(0.21, 0.17, 0.15), smoothstep(0.32, 0.72, nStrata));
+    rockBase = mix(rockBase, alpineRock, bY * (1.0 - snow) * 0.45);
+    // Organic FBM mottling on hillside meadows & flat village terraces
+    float hillPatch = mix(0.82, 1.14, nSlope * 0.62 + nStrata * 0.38);
     rockBase *= mix(1.0, hillPatch, slopeMask * (1.0 - snow));
-    vec3 terraceTint = mix(vec3(0.28, 0.32, 0.20), vec3(0.26, 0.21, 0.16), smoothstep(0.35, 0.72, nTerrace));
-    rockBase = mix(rockBase, mix(rockBase, terraceTint, 0.34), flatMask * (1.0 - snow) * (1.0 - outWet));
+    vec3 terraceTint = mix(vec3(0.11, 0.16, 0.08), vec3(0.15, 0.13, 0.10), smoothstep(0.35, 0.72, nTerrace));
+    rockBase = mix(rockBase, mix(rockBase, terraceTint, 0.42), flatMask * (1.0 - snow) * (1.0 - outWet));
 
-    vec3 shadedDetail = mix(rockBase * (0.50 + detail * 1.32), detail * 0.92, 0.34);
-    shadedDetail *= mix(1.0, 0.80, outWet);
+    vec3 shadedDetail = mix(rockBase * (0.48 + detail * 1.34), detail * 0.88, 0.32);
+    // Dark wet shoreline cobbles at water-line fringe (softer at high alpine spring rim so meltwater blends cleanly)
+    float springEase = smoothstep(236.0, 241.5, p.y);
+    vec3 wetCobble = mix(shadedDetail * mix(0.80, 0.90, springEase), vec3(0.075, 0.075, 0.072), 0.45 * (1.0 - 0.65 * springEase));
+    shadedDetail = mix(shadedDetail, wetCobble, outWet);
+    // Gully cavity & micro-crevice darkening
+    float crevice = smoothstep(0.55, 0.22, detail.r) * 0.20;
+    shadedDetail *= clamp(1.0 - gully * 0.32 - crevice * (1.0 - effSnow), 0.52, 1.0);
 
-    // Keep ~48% macro contrast out to 1,450 m; steep crags break cleanly through snow peaks.
-    float dMix = mix(0.48, 1.0, microFade) * macroFade * (1.0 - effSnow * 0.80);
+    // Stronger macro contrast (62% far -> 100% near) out to 1,450 m; steep crags break cleanly through snow peaks.
+    float dMix = mix(0.62, 1.0, microFade) * macroFade * (1.0 - effSnow * 0.78);
     outCol = mix(rockBase, shadedDetail, dMix);
 
-    // Tangent-plane world-space normal perturbation: 0.86 near -> 0.54 far out to 1,450 m.
-    float normGain = mix(0.54, 0.86, microFade) * macroFade * (1.0 - effSnow * 0.64);
+    // Stronger tangent-plane normal relief: 1.05 near -> 0.68 far out to 1,450 m.
+    float normGain = mix(0.68, 1.05, microFade) * macroFade * (1.0 - effSnow * 0.56);
     vec3 upRef = abs(wn.y) < 0.92 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
     vec3 tX = normalize(cross(upRef, wn));
     vec3 tY = cross(wn, tX);
@@ -296,7 +314,7 @@ export const groundGLSL = /* glsl */ `
 
     // Wet matte stone/sand roughness >= 0.46 (never mirror-gloss 0.18).
     float baseRough = clamp(pbrMix.z, 0.46, 0.98);
-    outRough = mix(0.92, baseRough, mix(0.55, 1.0, microFade) * macroFade);
+    outRough = mix(0.92, baseRough, mix(0.62, 1.0, microFade) * macroFade);
     outRough = max(0.46, mix(outRough, 0.48, outWet * 0.72));
   }
 `;
@@ -345,6 +363,24 @@ export function textureTerrain(material: MeshStandardMaterial, invalidate: () =>
           "#include <normal_fragment_maps>",
           `#include <normal_fragment_maps>
            normal = normalize(normal + (viewMatrix * vec4(gNormWorld, 0.0)).xyz);`,
+        )
+        .replace(
+          "#include <fog_fragment>",
+          `#ifdef USE_FOG
+           float fogDist = max(0.0, vFogDepth - fogNear * 0.45);
+           float fogSpan = max(1.0, fogFar - fogNear * 0.45);
+           float hDensity = mix(0.60, 1.16, exp(-max(0.0, vSoilPoint.y - cameraPosition.y + 18.0) * 0.012));
+           float fogFactor = clamp(1.0 - exp(-pow(fogDist / (fogSpan * 0.72), 1.35) * hDensity), 0.0, 1.0);
+           fogFactor *= smoothstep(fogNear * 0.35, fogNear * 1.1, vFogDepth);
+           vec3 aerialCol = fogColor;
+           #if NUM_DIR_LIGHTS > 0
+             float sunCos = max(dot(normalize(-vViewPosition), directionalLights[0].direction), 0.0);
+             float mie = pow(sunCos, 6.0) * 0.22 + pow(sunCos, 32.0) * 0.16;
+             vec3 sunTint = directionalLights[0].color / (1.0 + directionalLights[0].color);
+             aerialCol += sunTint * mie * 0.18;
+           #endif
+           gl_FragColor.rgb = mix(gl_FragColor.rgb, aerialCol, fogFactor);
+           #endif`,
         );
   };
   material.needsUpdate = true;

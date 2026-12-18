@@ -123,9 +123,9 @@ function decodeRscn(buf: ArrayBuffer): void {
       uv[i * 2 + 1] = dv.getUint16(p + 2, true) * inv65535;
       p += 4;
     }
-    const inv255Scale = 1.5 / 255;
+    const inv255Scale = 1.0 / 255;
     for (let i = 0; i < vc; i++) {
-      const ao = dv.getUint8(p++) * inv255Scale;
+      const ao = Math.max(0.42, dv.getUint8(p++) * inv255Scale);
       col[i * 3] = ao;
       col[i * 3 + 1] = ao;
       col[i * 3 + 2] = ao;
@@ -227,6 +227,7 @@ export function createScanMaterial(opts: ScanMaterialOptions): MeshStandardMater
     vertexColors: true,
     roughness: opts.roughness ?? (isSolid ? 0.88 : 0.84),
     metalness: 0.02,
+    envMapIntensity: isSolid ? 1.0 : 0.16,
     side: isSolid ? FrontSide : DoubleSide,
     alphaTest: isSolid ? 0 : (opts.alphaTest ?? 0.24),
     alphaToCoverage: !isSolid,
@@ -298,13 +299,18 @@ export function createScanMaterial(opts: ScanMaterialOptions): MeshStandardMater
              }
            #endif`;
 
-    // For DoubleSide foliage/canopy cards, undo Three.js backface normal flip and bias toward a sunlit dome
+    // For DoubleSide foliage/canopy cards, undo Three.js backface normal flip and bias toward spherized outward/dome normal
     const foliageNormalFix = isSolid
       ? ""
-      : `
+      : isCanopy
+        ? `
            vec3 viewUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-           vec3 domeBias = normalize(viewUp + normalize(vViewPosition) * 0.24);
-           normal = normalize(mix(normal, domeBias, 0.55));`;
+           vec3 domeBias = normalize(viewUp + normalize(vViewPosition) * 0.12);
+           normal = normalize(mix(normal, domeBias, 0.28));`
+        : `
+           vec3 viewUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+           vec3 domeBias = normalize(viewUp + normalize(vViewPosition) * 0.14);
+           normal = normalize(mix(normal, domeBias, 0.36));`;
 
     const unflipNormal = isSolid
       ? ""
@@ -317,16 +323,23 @@ export function createScanMaterial(opts: ScanMaterialOptions): MeshStandardMater
       `#include <normal_fragment_maps>${unflipNormal}${normalMapBody}${foliageNormalFix}`,
     );
 
+    if (isCanopy) {
+      fs = fs.replace(
+        "#include <color_fragment>",
+        `#include <color_fragment>
+         diffuseColor.rgb = pow(max(diffuseColor.rgb, vec3(0.0001)), vec3(0.82)) * 1.22;`,
+      );
+    }
+
     if (!isSolid) {
       fs = fs.replace(
         "#include <lights_fragment_end>",
         `#include <lights_fragment_end>
-         #ifdef RE_IndirectDiffuse
-           reflectedLight.indirectDiffuse += diffuseColor.rgb * irradiance * (0.08 * RECIPROCAL_PI);
-         #endif
+         reflectedLight.directSpecular *= 0.08;
+         reflectedLight.indirectSpecular *= 0.08;
          #if ( NUM_DIR_LIGHTS > 0 )
-           float backLit = pow(saturate(dot(geometryViewDir, -directionalLights[0].direction) * 0.5 + 0.5), 1.6);
-           reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * vec3(1.04, 1.01, 0.80) * (0.07 + 0.08 * backLit) * RECIPROCAL_PI;
+           float backSss = pow(saturate(dot(geometryViewDir, -directionalLights[0].direction)), 3.0);
+           reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * vec3(0.42, 0.56, 0.14) * backSss * RECIPROCAL_PI;
          #endif`,
       );
     }

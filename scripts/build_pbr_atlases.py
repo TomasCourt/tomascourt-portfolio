@@ -206,14 +206,14 @@ def build_scan_atlases():
         "granite":    load_glb_tex("granite_rock_low.glb"),
     }
     targets = {
-        "mossy_rock": 115.0,
-        "boxwood":    106.0,
-        "river_log":  106.0,
-        "grass":      114.0,
-        "cliff":      108.0,
-        "boulder":    118.0,
-        "bark":        72.0,
-        "granite":    122.0,
+        "mossy_rock": 110.0,
+        "boxwood":     96.0,
+        "river_log":  102.0,
+        "grass":      102.0,
+        "cliff":      104.0,
+        "boulder":    112.0,
+        "bark":        58.0,
+        "granite":    116.0,
     }
     alb = Image.new("RGBA", (SCAN_TILE * 4, SCAN_TILE * 2), (0, 0, 0, 255))
     pbr = Image.new("RGB", (SCAN_TILE * 4, SCAN_TILE * 2), (128, 128, 220))

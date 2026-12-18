@@ -185,12 +185,12 @@ export class Landmarks {
   private beamMat?: ShaderMaterial;
   private drifters?: { mesh: InstancedMesh; s0: Float32Array; frac: Float32Array; glows: Int32Array; from: number; to: number };
   private windowMat = new MeshStandardMaterial({
-    color: "#436278",
-    roughness: 0.12,
-    metalness: 0.58,
+    color: "#3d596e",
+    roughness: 0.14,
+    metalness: 0.55,
     envMapIntensity: 1.35,
-    emissive: WARM.clone(),
-    emissiveIntensity: 0.08,
+    emissive: new Color("#f09b46"),
+    emissiveIntensity: 0.24,
   });
   private lanternMat = new MeshStandardMaterial({ color: "#f8dcae", emissive: "#ffae52", emissiveIntensity: 1.6, roughness: 0.6 });
   private emblemMat = new MeshStandardMaterial({ vertexColors: true, flatShading: false, roughness: 0.55, emissive: "#4d3820", emissiveIntensity: 0.42 });
@@ -264,7 +264,7 @@ export class Landmarks {
              float sat = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b) - min(min(diffuseColor.r, diffuseColor.g), diffuseColor.b);
              float luma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
              float chroma = sat / max(luma, 0.05);
-             bool slopedRoof = abs(vCraftN.y) > 0.46 && abs(vCraftN.y) < 0.96;
+             bool slopedRoof = abs(vCraftN.y) > 0.46 && abs(vCraftN.y) < 0.985;
              vec2 cell = slopedRoof ? vec2(0.0, 0.5)
                : (chroma < 0.42 && luma < 0.46) ? vec2(0.0, 0.0)
                : (luma >= 0.46 && chroma < 0.52) ? vec2(0.5, 0.0)
@@ -311,6 +311,8 @@ export class Landmarks {
           paint(new ConeGeometry(0.46,0.91,4).translate(0,2,0),side>0?"#e26c47":"#448b77")
         ])!,this.solid);
         mark.position.copy(pos);
+        mark.castShadow = true;
+        mark.receiveShadow = true;
         this.markers.push(mark);
         this.group.add(mark);
       }
@@ -322,7 +324,7 @@ export class Landmarks {
         this.cliffTransforms.length,
       );
       cliffs.name = "cliffs-photogrammetry";
-      cliffs.castShadow = this.quality === "high";
+      cliffs.castShadow = true;
       cliffs.receiveShadow = true;
       cliffs.layers.enable(1);
       this.cliffTransforms.forEach(({ m, c }, idx) => {
@@ -341,7 +343,7 @@ export class Landmarks {
         this.quayTransforms.length,
       );
       quays.name = "quays-photogrammetry";
-      quays.castShadow = this.quality === "high";
+      quays.castShadow = true;
       quays.receiveShadow = true;
       quays.layers.enable(1);
       this.quayTransforms.forEach((m, idx) => quays.setMatrixAt(idx, m));
@@ -376,7 +378,10 @@ export class Landmarks {
       L.makeRotationY(side > 0 ? -0.4 : 0.4).setPosition(-1.45, 0.08, 0.35);
       parts.push(prop.applyMatrix4(L.clone().premultiply(M)));
     }
-    this.group.add(new Mesh(mergeGeometries(parts)!, this.solid));
+    const cairn = new Mesh(mergeGeometries(parts)!, this.solid);
+    cairn.castShadow = true;
+    cairn.receiveShadow = true;
+    this.group.add(cairn);
     const lamp = new Vector3(0.95, 2.55, 0.4).applyMatrix4(M);
     const head = new Mesh(new BoxGeometry(0.3, 0.36, 0.3), this.glassMat);
     head.position.copy(lamp);
@@ -453,6 +458,20 @@ export class Landmarks {
       solid.push(paint(new BoxGeometry(0.56, 0.72, 0.56), "#766f66").applyMatrix4(M));
       solid.push(paint(new BoxGeometry(0.68, 0.14, 0.68).translate(0, 0.40, 0), "#8e877d").applyMatrix4(M));
     }
+    // Weathered wooden quay bollards, cargo crates & barrels along the bank apron
+    for (const bs of [-7.8, 8.6]) {
+      const bR = halfWidth(s + bs);
+      riverMatrix(s + bs, side * (bR + 2.65), ground + 0.36, M);
+      solid.push(paint(new CylinderGeometry(0.14, 0.17, 0.68, 7), "#4a3524").applyMatrix4(M));
+      solid.push(paint(new CylinderGeometry(0.17, 0.17, 0.10, 7).translate(0, 0.24, 0), "#2c3034").applyMatrix4(M));
+    }
+    riverMatrix(s + 3.2, side * (R + 4.3), ground + 0.26, M);
+    solid.push(paint(new BoxGeometry(0.72, 0.56, 0.72), "#85603c").applyMatrix4(M));
+    solid.push(paint(new BoxGeometry(0.54, 0.44, 0.54).translate(0.68, -0.06, 0.18), "#6e4d2f").applyMatrix4(M));
+    solid.push(paint(new CylinderGeometry(0.24, 0.26, 0.64, 8).translate(-0.62, 0.04, 0.10), "#5e4128").applyMatrix4(M));
+    riverMatrix(s - 3.4, side * (R + 4.1), ground + 0.24, M);
+    solid.push(paint(new BoxGeometry(0.66, 0.50, 0.62), "#7a5636").applyMatrix4(M));
+    solid.push(paint(new CylinderGeometry(0.22, 0.24, 0.58, 8).translate(0.56, 0.04, -0.14), "#62442a").applyMatrix4(M));
 
     // Gravel walkway from the pier to the hero station + stone courtyard apron & terrace curbs
     riverMatrix(s, side * (R + 6.4), ground - 0.04, M);
@@ -527,21 +546,31 @@ export class Landmarks {
     const heroFocus = worldPoint(s + 0.5, side * (R + 11.0), ground + 2.4);
     this.pois.push({ s, pos: signPos.clone().lerp(heroFocus, 0.5), side, range: 135, strength: 0.55 });
 
-    // lamp post by the dock (with stone base plinth)
-    const lampPos = worldPoint(s + 5, side * (R + 2.2), ground + 3.6);
-    riverMatrix(s + 5, side * (R + 2.2), ground, M);
-    solid.push(paint(new BoxGeometry(0.64, 0.28, 0.64).translate(0, 0.06, 0), "#766f66").applyMatrix4(M));
-    solid.push(paint(new CylinderGeometry(0.1, 0.14, 3.6, 6).translate(0, 1.8, 0), "#2c2a28").applyMatrix4(M));
-    const lampHead = new Mesh(new BoxGeometry(0.42, 0.5, 0.42), this.glassMat);
-    lampHead.position.copy(lampPos);
-    this.group.add(lampHead);
-    this.glow.add(lampPos, LAMP, 3.2, 1.2, -1);
-    this.lights.add(lampPos, LAMP, 1.0);
+    // dockside timber lamp posts with stone plinths & slate lantern caps (downstream + upstream quay)
+    for (const [ls, lvOff, hLamp] of [[5.0, 2.2, 3.6], [-7.2, 2.65, 2.9]] as const) {
+      const lR = halfWidth(s + ls);
+      const lampPos = worldPoint(s + ls, side * (lR + lvOff), ground + hLamp);
+      riverMatrix(s + ls, side * (lR + lvOff), ground, M);
+      solid.push(paint(new BoxGeometry(0.64, 0.28, 0.64).translate(0, 0.06, 0), "#6b655c").applyMatrix4(M));
+      solid.push(paint(new CylinderGeometry(0.10, 0.14, hLamp, 6).translate(0, hLamp * 0.5, 0), "#3b2a1c").applyMatrix4(M));
+      solid.push(paint(new ConeGeometry(0.38, 0.26, 6).translate(0, hLamp + 0.34, 0), "#2e363c").applyMatrix4(M));
+      const lampHead = new Mesh(new BoxGeometry(0.42, 0.48, 0.42), this.glassMat);
+      lampHead.position.copy(lampPos);
+      this.group.add(lampHead);
+      this.glow.add(lampPos, LAMP, ls > 0 ? 3.2 : 2.2, 1.2, -1);
+      if (ls > 0) this.lights.add(lampPos, LAMP, 1.0);
+    }
 
     const mesh = new Mesh(mergeGeometries(solid)!, this.solid);
     mesh.name = `village-${c.id}`;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
     this.group.add(mesh);
-    if (windows.length) this.group.add(new Mesh(mergeGeometries(windows)!, this.windowMat));
+    if (windows.length) {
+      const winMesh = new Mesh(mergeGeometries(windows)!, this.windowMat);
+      winMesh.receiveShadow = true;
+      this.group.add(winMesh);
+    }
   }
 
   /** Human-scale harbor sign beside the pier entrance so it never blocks the architecture. */
@@ -612,6 +641,8 @@ export class Landmarks {
     );
     board.position.copy(signPos).addScaledVector(face, 0.12);
     board.rotation.y = yaw;
+    board.castShadow = true;
+    board.receiveShadow = true;
     this.group.add(board);
     this.pickables.push({ object: board, type: "company", id: c.id });
     return signPos;
@@ -691,6 +722,8 @@ export class Landmarks {
     const signPos = this.sign(s - 9, side, c, solid);
     const mesh = new Mesh(mergeGeometries(solid)!, this.solid);
     mesh.name = `bridge-${c.id}`;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
     this.group.add(mesh);
     // the camera looks at the bridge's crown and drifts a little towards the sign's bank
     const crown = new Vector3(0, yAt(0), 0).applyMatrix4(M);
@@ -767,8 +800,12 @@ export class Landmarks {
 
     const mesh = new Mesh(mergeGeometries(solid)!, this.solid);
     mesh.name = `station-${c.id}`;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
     this.group.add(mesh);
-    this.group.add(new Mesh(mergeGeometries(windows)!, this.windowMat));
+    const winMesh = new Mesh(mergeGeometries(windows)!, this.windowMat);
+    winMesh.receiveShadow = true;
+    this.group.add(winMesh);
   }
 
   // -------------------------------------------------------------------------
@@ -793,9 +830,14 @@ export class Landmarks {
       paint(new ConeGeometry(0.72, 0.42, 8).translate(-0.56, 2.05, 0), "#3a2a1e"),
       paint(new CylinderGeometry(0.66, 0.66, 0.08, 8).translate(-0.56, 0.64, 0), "#3a2a1e"),
     ])!;
-    obj.add(new Mesh(raft, this.solid));
+    const raftMesh = new Mesh(raft, this.solid);
+    raftMesh.castShadow = true;
+    raftMesh.receiveShadow = true;
+    obj.add(raftMesh);
     if (emblemKey) {
       const sculpture = new Mesh(propGeometry(emblemKey).scale(1.18, 1.18, 1.18).translate(0.66, 0.20, 0), this.emblemMat);
+      sculpture.castShadow = true;
+      sculpture.receiveShadow = true;
       obj.add(sculpture);
       this.pickables.push({ object: sculpture, type: "project", id: p.id });
     }
@@ -892,7 +934,10 @@ export class Landmarks {
     const projLocal = new Vector3(0, -h / 2 - lift + 1.6, 16);
     L.makeRotationY(-Math.PI / 2).setPosition(projLocal.x, -h / 2 - lift, projLocal.z);
     solid.push(propGeometry("cinema_projector").applyMatrix4(L.clone().premultiply(M)));
-    this.group.add(new Mesh(mergeGeometries(solid)!, this.solid));
+    const screenSolid = new Mesh(mergeGeometries(solid)!, this.solid);
+    screenSolid.castShadow = true;
+    screenSolid.receiveShadow = true;
+    this.group.add(screenSolid);
 
     // light beam from projector to screen
     const proj = projLocal.clone().applyMatrix4(M);
@@ -1072,8 +1117,8 @@ export class Landmarks {
     tower.translate(0, 7.5, 0);
     const pos = tower.attributes.position;
     const cols = new Float32Array(pos.count * 3);
-    const red = new Color("#b8382e");
-    const white = new Color("#f1ece4");
+    const red = new Color("#98342b");
+    const white = new Color("#e4ddd2");
     for (let k = 0; k < pos.count; k += 3) {
       const y = (pos.getY(k) + pos.getY(k + 1) + pos.getY(k + 2)) / 3;
       const c = Math.floor(y / 2.5) % 2 === 0 ? white : red;
@@ -1094,7 +1139,7 @@ export class Landmarks {
       solid.push(paint(new CylinderGeometry(0.05, 0.05, 0.95, 5), "#2d2b2b").applyMatrix4(L.clone().premultiply(M)));
     }
     at(new CylinderGeometry(1.75, 1.75, 0.3, 12), "#2d2b2b", 17.6);
-    at(new ConeGeometry(1.8, 1.6, 12), "#8e2b24", 18.6);
+    at(new ConeGeometry(1.8, 1.6, 12), "#752a23", 18.6);
     // Unified, deeply embedded coastal granite crag clusters wrapping the headland cliff skirt
     const cliffRng = rng(881);
     const slopeQ = new Quaternion();
@@ -1119,9 +1164,13 @@ export class Landmarks {
       this.cliffTransforms.push({ m: cm2, c: new Color(shadeHex) });
     };
     const granitePalette = ["#444952", "#4c515a", "#555a63", "#3e434b", "#5c616a"];
-    // 18 clustered anchor stations along lower shoreline skirt, mid cliff wall, and upper headland rim
+    // Clustered anchor stations along lower shoreline skirt, mid cliff face, and upper headland rim
     const cliffBands: [number, number, number, number, number][] = [
-      // [sOffset, vOffset, baseSize, embedFrac, clusterCount]
+      // Lower/inner headland skirt hugging beach & surf edge
+      [-40, -16, 4.1, 0.48, 2], [-37, -24, 4.4, 0.46, 2], [-32, -31, 4.6, 0.45, 2],
+      [-23, -34, 4.8, 0.45, 2], [-13, -35, 4.9, 0.45, 2], [-3, -34, 4.8, 0.45, 2],
+      [7, -33, 4.5, 0.46, 2], [16, -30, 4.1, 0.48, 2],
+      // Mid-to-upper headland cliff wall & rim
       [-32, -26, 3.6, 0.52, 2], [-25, -24, 4.2, 0.56, 3], [-18, -22, 4.4, 0.58, 3], [-10, -21, 4.5, 0.58, 3],
       [-2, -21, 4.6, 0.58, 3], [6, -21, 4.5, 0.58, 3], [14, -22, 4.3, 0.56, 3], [22, -24, 3.8, 0.54, 2],
       [-28, -14, 3.9, 0.60, 2], [-19, -12, 4.3, 0.62, 3], [-10, -10, 4.5, 0.64, 3], [0, -10, 4.4, 0.64, 3],
@@ -1143,8 +1192,16 @@ export class Landmarks {
     solid.push(propGeometry("lighthouse_keeper").applyMatrix4(cm));
     const windows: BufferGeometry[] = [];
     addPropWindows("lighthouse_keeper", cm, windows);
-    this.group.add(new Mesh(mergeGeometries(solid)!, this.solid));
-    if (windows.length) this.group.add(new Mesh(mergeGeometries(windows)!, this.windowMat));
+    const lighthouseMesh = new Mesh(mergeGeometries(solid)!, this.solid);
+    lighthouseMesh.name = "lighthouse-headland";
+    lighthouseMesh.castShadow = true;
+    lighthouseMesh.receiveShadow = true;
+    this.group.add(lighthouseMesh);
+    if (windows.length) {
+      const winMesh = new Mesh(mergeGeometries(windows)!, this.windowMat);
+      winMesh.receiveShadow = true;
+      this.group.add(winMesh);
+    }
 
     const lamp = new Vector3(0, 16.5, 0).applyMatrix4(M);
     const glass = new Mesh(new CylinderGeometry(1.25, 1.25, 2.0, 12), this.glassMat);
@@ -1252,7 +1309,7 @@ export class Landmarks {
       }
     }
     const lamps = a.lamps;
-    this.windowMat.emissiveIntensity = 0.05 + 2.2 * lamps;
+    this.windowMat.emissiveIntensity = 0.24 + 2.1 * lamps;
     this.markers.forEach((o,i) => {o.visible = position>1190 && position<1920; o.rotation.z=0.08*Math.sin(time*1.2+i);});
     this.flecks.forEach((o,i) => {o.visible = Math.abs(position-screenS(i))<145; o.position.y=0.31*Math.sin(0.6*time+i);});
     this.lanterns.forEach((mat,i) => {

@@ -204,10 +204,11 @@ def make_foliage_proto_mat(name: str, rgb_base, rgb_tip, bark_img):
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    bsdf.inputs["Roughness"].default_value = 0.48
+    bsdf.inputs["Roughness"].default_value = 0.68
+    bsdf.inputs["Specular IOR Level"].default_value = 0.14
     if "Subsurface Weight" in bsdf.inputs:
-        bsdf.inputs["Subsurface Weight"].default_value = 0.32
-        bsdf.inputs["Subsurface Radius"].default_value = (0.38, 0.80, 0.16)
+        bsdf.inputs["Subsurface Weight"].default_value = 0.18
+        bsdf.inputs["Subsurface Radius"].default_value = (0.28, 0.65, 0.12)
     uv = nt.nodes.new("ShaderNodeUVMap")
     sep = nt.nodes.new("ShaderNodeSeparateXYZ")
     ramp = nt.nodes.new("ShaderNodeValToRGB")
@@ -229,15 +230,15 @@ def make_bark_mat(name: str, bark_img):
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    bsdf.inputs["Roughness"].default_value = 0.94
-    bsdf.inputs["Specular IOR Level"].default_value = 0.14
+    bsdf.inputs["Roughness"].default_value = 0.96
+    bsdf.inputs["Specular IOR Level"].default_value = 0.06
     tex = nt.nodes.new("ShaderNodeTexImage")
     tex.image = bark_img
     tint = nt.nodes.new("ShaderNodeMix")
     tint.data_type = "RGBA"
     tint.blend_type = "MULTIPLY"
     tint.inputs["Factor"].default_value = 1.0
-    tint.inputs[7].default_value = (0.68, 0.52, 0.40, 1.0)
+    tint.inputs[7].default_value = (0.42, 0.31, 0.23, 1.0)
     nt.links.new(tex.outputs["Color"], tint.inputs[6])
     nt.links.new(tint.outputs[2], bsdf.inputs["Base Color"])
     nt.links.new(bsdf.outputs["BSDF"], out.inputs["Surface"])
@@ -266,13 +267,13 @@ def bake_leaves_atlas(bark_path: Path):
         scene.world = bpy.data.worlds.new("World")
     scene.world.use_nodes = True
     bg = scene.world.node_tree.nodes["Background"]
-    bg.inputs[0].default_value = (0.76, 0.84, 0.90, 1.0)
-    bg.inputs[1].default_value = 1.12
+    bg.inputs[0].default_value = (0.62, 0.72, 0.80, 1.0)
+    bg.inputs[1].default_value = 1.05
 
     bpy.ops.object.light_add(type="SUN", location=(6, -10, 12))
     sun = bpy.context.object
     sun.rotation_euler = Vector((0.35, -0.55, 0.65)).to_track_quat("-Z", "Y").to_euler()
-    sun.data.energy = 2.65
+    sun.data.energy = 2.55
     sun.data.angle = 0.35
 
     bark_img = bpy.data.images.load(str(bark_path))
@@ -293,13 +294,13 @@ def bake_leaves_atlas(bark_path: Path):
     # TL=(0,0) Baltic Pine, TR=(512,0) Aleppo Pine, BL=(0,512) Oak/Hornbeam, BR=(512,512) Black Alder
     specs = [
         ("pines", EX / "pine/Tree_Baltic_Pine_01_A.usd", ["Branch01", "Branch02", "Branch03"],
-         (0.088, 0.200, 0.050), (0.180, 0.340, 0.085), (0, 0)),
+         (0.024, 0.072, 0.018), (0.058, 0.145, 0.030), (0, 0)),
         ("araucaria", EX / "aleppo/Tree_Aleppo_Pine_01_A.usd", ["Twig_Alive1"],
-         (0.068, 0.165, 0.036), (0.145, 0.285, 0.065), (512, 0)),
+         (0.022, 0.068, 0.018), (0.052, 0.135, 0.028), (512, 0)),
         ("leafy", EX / "hornbeam/Tree_English_Oak_Forest_01_A.usd", ["ASY_Branches_A", "ASY_Branches_B"],
-         (0.075, 0.180, 0.038), (0.165, 0.310, 0.068), (0, 512)),
+         (0.020, 0.064, 0.016), (0.050, 0.132, 0.026), (0, 512)),
         ("poplar", EX / "alder/Tree_Black_Alder_01_A.usd", ["Twig1_alive", "Twig2_alive"],
-         (0.062, 0.155, 0.028), (0.140, 0.275, 0.055), (512, 512)),
+         (0.028, 0.084, 0.018), (0.072, 0.175, 0.030), (512, 512)),
     ]
 
     for key, usd_path, pnames, c_base, c_tip, quad_xy in specs:
@@ -441,7 +442,7 @@ def extract_mesh_buffers(
     obj: bpy.types.Object,
     uv_bounds: tuple[float, float, float, float],
     wrap_uv: bool = True,
-    ao_range: tuple[float, float] = (0.62, 1.04),
+    ao_range: tuple[float, float] = (0.52, 0.96),
     is_foliage_shading: bool = False,
     cylindrical_uv: bool = False,
 ):
@@ -676,7 +677,7 @@ def make_canopy_from_instancer(
 
         hr = max(0.0, min(1.0, (cy - target_h * 0.15) / (target_h * 0.85)))
         rr = min(1.0, math.hypot(cx, cz) / max_r)
-        ao = 0.68 + 0.38 * (0.45 * hr + 0.55 * rr)
+        ao = 0.44 + 0.54 * (0.45 * hr + 0.55 * rr)
 
         for cross_ang in (0.0, math.pi * 0.48):
             ca, sa = math.cos(cross_ang), math.sin(cross_ang)
@@ -741,12 +742,12 @@ def process_trees(bark_path: Path, leaves_path: Path):
         scene.world = bpy.data.worlds.new("World")
     scene.world.use_nodes = True
     bg = scene.world.node_tree.nodes["Background"]
-    bg.inputs[0].default_value = (0.72, 0.80, 0.88, 1.0)
-    bg.inputs[1].default_value = 1.15
+    bg.inputs[0].default_value = (0.68, 0.78, 0.86, 1.0)
+    bg.inputs[1].default_value = 1.45
     bpy.ops.object.light_add(type="SUN", location=(12, -16, 20))
     sun = bpy.context.object
     sun.rotation_euler = Vector((0.42, 0.35, -0.9)).to_track_quat("-Z", "Y").to_euler()
-    sun.data.energy = 2.85
+    sun.data.energy = 3.40
     sun.data.angle = 0.28
 
     bpy.ops.object.camera_add(location=(0, -35, 5))
@@ -774,20 +775,25 @@ def process_trees(bark_path: Path, leaves_path: Path):
     nt.nodes.clear()
     out = nt.nodes.new("ShaderNodeOutputMaterial")
     bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
-    bsdf.inputs["Roughness"].default_value = 0.68
+    bsdf.inputs["Roughness"].default_value = 0.76
+    bsdf.inputs["Specular IOR Level"].default_value = 0.08
     translucent = nt.nodes.new("ShaderNodeBsdfTranslucent")
     mix_fol = nt.nodes.new("ShaderNodeMixShader")
-    mix_fol.inputs["Fac"].default_value = 0.18
+    mix_fol.inputs["Fac"].default_value = 0.22
     tex = nt.nodes.new("ShaderNodeTexImage")
     tex.image = leaves_img
     tex.extension = "CLIP"
+    hsv = nt.nodes.new("ShaderNodeHueSaturation")
+    hsv.inputs["Saturation"].default_value = 1.08
+    hsv.inputs["Value"].default_value = 1.95
     transp = nt.nodes.new("ShaderNodeBsdfTransparent")
     mix = nt.nodes.new("ShaderNodeMixShader")
     gt = nt.nodes.new("ShaderNodeMath")
     gt.operation = "GREATER_THAN"
-    gt.inputs[1].default_value = 0.24
-    nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
-    nt.links.new(tex.outputs["Color"], translucent.inputs["Color"])
+    gt.inputs[1].default_value = 0.28
+    nt.links.new(tex.outputs["Color"], hsv.inputs["Color"])
+    nt.links.new(hsv.outputs["Color"], bsdf.inputs["Base Color"])
+    nt.links.new(hsv.outputs["Color"], translucent.inputs["Color"])
     nt.links.new(bsdf.outputs["BSDF"], mix_fol.inputs[1])
     nt.links.new(translucent.outputs["BSDF"], mix_fol.inputs[2])
     nt.links.new(tex.outputs["Alpha"], gt.inputs[0])
@@ -909,7 +915,7 @@ def process_trees(bark_path: Path, leaves_path: Path):
             bpy.context.view_layer.objects.active = ob_trunk
             bpy.ops.object.modifier_apply(modifier=mod.name)
 
-        tr_v, tr_i = extract_mesh_buffers(ob_trunk, bark_uv, ao_range=(0.54, 0.94), cylindrical_uv=True)
+        tr_v, tr_i = extract_mesh_buffers(ob_trunk, bark_uv, ao_range=(0.48, 0.92), cylindrical_uv=True)
         tr_v = scale_trunk_uniform(tr_v)
         tr_v = [(x, min(y, trunk_cap_h), z, nx, ny, nz, u, v, ao) for x, y, z, nx, ny, nz, u, v, ao in tr_v]
         bpy.data.objects.remove(ob_trunk, do_unlink=True)
@@ -1003,7 +1009,7 @@ def process_props(meshes: dict):
                 mod.ratio = tris / len(ob.data.polygons)
                 bpy.context.view_layer.objects.active = ob
                 bpy.ops.object.modifier_apply(modifier=mod.name)
-            v, i = extract_mesh_buffers(ob, cell_uv_bounds(slot_name, pad=0.008), wrap_uv=True, ao_range=(0.64, 1.04))
+            v, i = extract_mesh_buffers(ob, cell_uv_bounds(slot_name, pad=0.008), wrap_uv=True, ao_range=(0.52, 0.96))
             v = transform_verts_y_up(v, sx=sx, sy=sy, sz=sz, y_base=y_base, rot_y=rot_y)
             meshes[key] = (v, i, 0)
             bpy.data.objects.remove(ob, do_unlink=True)
@@ -1040,7 +1046,7 @@ def process_props(meshes: dict):
         bpy.context.scene.collection.objects.link(ob)
         keep_selected_islands(ob, tris, scale_islands=sc_isl)
         v, i = extract_mesh_buffers(
-            ob, cell_uv_bounds("boxwood", pad=0.008), wrap_uv=False, ao_range=(0.56, 1.05), is_foliage_shading=True
+            ob, cell_uv_bounds("boxwood", pad=0.008), wrap_uv=False, ao_range=(0.46, 0.96), is_foliage_shading=True
         )
         v = transform_verts_y_up(v, sx=2.15, sy=1.74, sz=2.15, y_base=0.48)
         meshes[key] = (v, i, 0)
@@ -1062,7 +1068,7 @@ def process_props(meshes: dict):
             if len(ob.data.polygons) > tris:
                 keep_selected_islands(ob, tris, scale_islands=sc_isl)
             v, i = extract_mesh_buffers(
-                ob, cell_uv_bounds("grass", pad=0.008), wrap_uv=False, ao_range=(0.66, 1.08), is_foliage_shading=True
+                ob, cell_uv_bounds("grass", pad=0.008), wrap_uv=False, ao_range=(0.54, 0.98), is_foliage_shading=True
             )
             v = transform_verts_y_up(v, sx=dims[0], sy=dims[1], sz=dims[2], y_base=dims[3])
             meshes[key] = (v, i, 0)
@@ -1109,7 +1115,7 @@ def write_rscn(meshes: dict, path: Path):
             qv = min(65535, max(0, int(round(min(1.0, max(0.0, v)) * 65535.0))))
             chunks += struct.pack("<2H", qu, qv)
         for x, y, z, nx, ny, nz, u, v, ao in verts:
-            qa = min(255, max(0, int(round(min(1.5, max(0.0, ao)) / 1.5 * 255.0))))
+            qa = min(255, max(0, int(round(min(1.0, max(0.42, ao)) * 255.0))))
             chunks += struct.pack("<B", qa)
         # Pad indices to 2-byte alignment
         if len(chunks) % 2 != 0:

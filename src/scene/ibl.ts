@@ -44,11 +44,11 @@ const SKY_FRAG = /* glsl */ `
     vec3 d = normalize(vDir);
     float h = d.y;
     vec3 col = mix(uHorizon, uZenith, pow(smoothstep(-0.04, 0.65, h), 0.7));
-    col = mix(col, uGround, 1.0 - smoothstep(-0.28, 0.0, h));
+    col = mix(col, uGround * 0.65, 1.0 - smoothstep(-0.28, 0.0, h));
     float sd = max(dot(d, uSunDir), 0.0);
     float sunUp = smoothstep(-0.2, 0.08, uSunDir.y);
-    col += uSunColor * (pow(sd, 6.0) * 0.30 + pow(sd, 48.0) * 1.10) * sunUp;
-    col *= mix(1.0, 0.42, uNight);
+    col += uSunColor * (pow(sd, 8.0) * 0.34 + pow(sd, 64.0) * 1.55) * sunUp;
+    col *= mix(1.0, 0.40, uNight);
     gl_FragColor = vec4(col, 1.0);
   }
 `;
@@ -109,9 +109,10 @@ export function createIBL(renderer: WebGLRenderer): IBLHandle {
       }
       const nextTex = targets[best]?.texture ?? null;
       if (scene.environment !== nextTex) scene.environment = nextTex;
-      const golden = Math.exp(-Math.pow((s - 2050) / 380, 2));
-      const baseEnv = 0.30 + 0.03 * golden - 0.08 * smoothstep(0.3, 0.95, atmo.night);
-      scene.environmentIntensity = Math.max(0.18, baseEnv);
+      const golden = Math.exp(-Math.pow((s - 2000) / 360, 2));
+      const dayMid = 1 - smoothstep(0.25, 0.9, atmo.night);
+      const baseEnv = 0.24 + 0.08 * dayMid + 0.04 * golden;
+      scene.environmentIntensity = Math.min(0.36, Math.max(0.24, baseEnv));
       hemi.intensity = atmo.hemiI * 0.82;
     },
     dispose() {

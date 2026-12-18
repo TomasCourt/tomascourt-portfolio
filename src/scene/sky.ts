@@ -47,28 +47,40 @@ const fragment = /* glsl */ `
     float sunUp = smoothstep(-0.25, 0.05, uSunDir.y);
     float sd = max(dot(d, uSunDir), 0.0);
     if (sunUp > 0.005) {
-      // warm band along the horizon on the sun's side (balanced so dawn never clips)
-      float band = pow(1.0 - abs(h), 6.0) * pow(sd * 0.5 + 0.5, 3.0);
-      col += uSunColor * band * 0.20 * sunUp;
-      col += uSunColor * (pow(sd, 6.0) * 0.22 + pow(sd, 72.0) * 0.54) * sunUp;
-      col += uSunColor * smoothstep(0.99935, 0.99968, sd) * 3.6 * smoothstep(-0.02, 0.02, uSunDir.y);
+      // Rayleigh warm horizon belt + Henyey-Greenstein Mie forward scattering around the sun
+      float horizonGlow = pow(1.0 - clamp(abs(h), 0.0, 1.0), 4.8);
+      float band = horizonGlow * pow(sd * 0.5 + 0.5, 2.8);
+      float gMie = 0.78;
+      float mieDenom = max(1.0 + gMie * gMie - 2.0 * gMie * sd, 0.04);
+      float miePhase = (1.0 - gMie * gMie) / (4.0 * 3.14159 * mieDenom * sqrt(mieDenom));
+      col += uSunColor * band * 0.22 * sunUp;
+      col += uSunColor * min(miePhase * 0.085, 0.90) * (0.35 + 0.65 * horizonGlow) * sunUp;
+      col += uSunColor * (pow(sd, 6.0) * 0.20 + pow(sd, 72.0) * 0.52) * sunUp;
+      col += uSunColor * smoothstep(0.99935, 0.99968, sd) * 3.4 * smoothstep(-0.02, 0.02, uSunDir.y);
     }
 
-    // high thin clouds, lit by the sun colour, fading towards the zenith; skipped at night
+    // Dramatic backlit Patagonian cloud strata (4-octave FBM, fast-skipped at night uNight >= 0.85)
     float c = 0.0;
-    float cloudMask = smoothstep(0.0, 0.08, h) * (1.0 - smoothstep(0.25, 0.75, h));
+    float cloudMask = smoothstep(0.0, 0.08, h) * (1.0 - smoothstep(0.28, 0.78, h));
     if (cloudMask > 0.005 && uNight < 0.85) {
-      vec2 cp = d.xz / max(h + 0.08, 0.04) * 0.9 + vec2(uTime * 0.004, uTime * 0.002);
-      c = smoothstep(0.52, 0.86, fbm(cp * 0.8));
-      vec3 cloudCol = mix(uHorizon * 1.04, uSunColor, 0.35 + 0.38 * pow(sd, 3.0)) * (1.0 - uNight * 0.85);
-      col = mix(col, cloudCol, c * cloudMask * 0.55);
+      vec2 cp = d.xz / max(h + 0.09, 0.04) * vec2(0.75, 1.35) + vec2(uTime * 0.004, uTime * 0.002);
+      float cNoise = fbm(cp * 0.78);
+      float detailNoise = fbm(cp * 1.95 - vec2(uTime * 0.003, 0.0));
+      float strata = cNoise * 0.72 + detailNoise * 0.28;
+      c = smoothstep(0.50, 0.84, strata);
+      float rim = pow(sd, 4.5) * (1.0 - smoothstep(0.54, 0.86, strata)) * smoothstep(0.42, 0.66, strata);
+      vec3 cloudShadow = mix(uZenith * 0.76, uHorizon * 0.84, 0.45);
+      vec3 cloudLit = mix(uHorizon * 1.04, uSunColor * 1.12, 0.42 + 0.44 * pow(sd, 3.0));
+      vec3 cloudCol = mix(cloudShadow, cloudLit, smoothstep(0.35, 0.85, detailNoise) * 0.7 + 0.2) * (1.0 - uNight * 0.85);
+      cloudCol += uSunColor * rim * 0.62 * sunUp * (1.0 - uNight);
+      col = mix(col, cloudCol, c * cloudMask * 0.62);
 
-      float bank = smoothstep(0.43, 0.75, fbm(cp * 1.93 - uTime * 0.003));
-      col = mix(col, cloudCol * 0.84, bank * cloudMask * 0.26);
+      float bank = smoothstep(0.44, 0.76, detailNoise);
+      col = mix(col, cloudShadow * 0.88 * (1.0 - uNight * 0.85), bank * cloudMask * 0.24);
       float shafts = pow(max(0.0, sd), 8.0) * sunUp * (1.0 - uNight);
       if (shafts > 0.005) {
         float streak = 0.72 + 0.28 * fbm(vec2(d.x * 3.5 - d.z * 1.8, h * 2.5 - uTime * 0.008));
-        col += uSunColor * shafts * 0.11 * streak * (1.0 - c);
+        col += uSunColor * shafts * 0.12 * streak * (1.0 - c);
       }
     }
     // stars (primary bright + faint secondary field)
