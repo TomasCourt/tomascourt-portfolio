@@ -30,11 +30,11 @@ const isTree = (key: string) => TREE_KEYS.has(key);
 
 // Matches 1:1 with Cycles orthographic tree renders in public/media/river-silhouettes.webp
 const SILHOUETTES: Record<string, { ortho: number; u0: number; v0: number; scale: number }> = {
-  pines: { ortho: 12.26, u0: 0, v0: 0.5, scale: 1 },
-  araucaria: { ortho: 12.51, u0: 0.5, v0: 0.5, scale: 1 },
-  leafy: { ortho: 9.55, u0: 0, v0: 0, scale: 1 },
-  peumo: { ortho: 9.55, u0: 0, v0: 0, scale: 0.88 },
-  poplar: { ortho: 14.84, u0: 0.5, v0: 0, scale: 1 },
+  pines: { ortho: 12.4, u0: 0, v0: 0.5, scale: 1 },
+  araucaria: { ortho: 12.7, u0: 0.5, v0: 0.5, scale: 1 },
+  poplar: { ortho: 14.69, u0: 0, v0: 0, scale: 1 },
+  leafy: { ortho: 10.81, u0: 0.5, v0: 0, scale: 1 },
+  peumo: { ortho: 10.81, u0: 0.5, v0: 0, scale: 0.88 },
 };
 
 function crossedTreeGeometry(key: string): BufferGeometry {
@@ -53,20 +53,21 @@ function crossedTreeGeometry(key: string): BufferGeometry {
   const uv: number[] = [];
   const col: number[] = [];
   const idx: number[] = [];
-  for (let p = 0; p < 3; p++) {
-    const a = (p * Math.PI) / 3;
+  // 4-plane radial star (45 deg spacing) with gentle top taper and NO horizontal cap slice
+  for (let p = 0; p < 4; p++) {
+    const a = (p * Math.PI) / 4;
     const cx = Math.cos(a);
     const cz = Math.sin(a);
     const nx = cx * 0.42;
     const nz = cz * 0.42;
     const base = pos.length / 3;
-    for (const [sx, y, u, v] of [
-      [-1, y0, ua, va],
-      [1, y0, ub, va],
-      [1, y1, ub, vb],
-      [-1, y1, ua, vb],
+    for (const [sx, y, u, v, taper] of [
+      [-1, y0, ua, va, 1.0],
+      [1, y0, ub, va, 1.0],
+      [1, y1, ub, vb, 0.92],
+      [-1, y1, ua, vb, 0.92],
     ]) {
-      pos.push(cx * hw * sx, y, cz * hw * sx);
+      pos.push(cx * hw * sx * taper, y, cz * hw * sx * taper);
       const len = Math.hypot(nx * sx, 0.82, nz * sx);
       norm.push((nx * sx) / len, 0.82 / len, (nz * sx) / len);
       uv.push(u, v);
@@ -149,17 +150,17 @@ export function makeGrove(data: Grove, center: number) {
   const moving = createScanMaterial({
     kind: "foliage",
     wind: breeze,
-    roughness: 0.90,
-    tintWeight: 0.30,
-    alphaTest: 0.28,
-    normalScale: 0.65,
+    roughness: 0.86,
+    tintWeight: 0.28,
+    alphaTest: 0.24,
+    normalScale: 0.60,
   });
   const canopy = createScanMaterial({
     kind: "canopy",
     wind: breeze,
-    roughness: 0.94,
-    tintWeight: 0.34,
-    alphaTest: 0.32,
+    roughness: 0.86,
+    tintWeight: 0.30,
+    alphaTest: 0.16,
     emissive: 0x000000,
     emissiveIntensity: 0,
   });
@@ -168,10 +169,10 @@ export function makeGrove(data: Grove, center: number) {
     color: new Color(0xffffff),
     vertexColors: true,
     side: DoubleSide,
-    roughness: 0.96,
+    roughness: 0.90,
     metalness: 0.0,
-    envMapIntensity: 0.16,
-    alphaTest: 0.38,
+    envMapIntensity: 0.36,
+    alphaTest: 0.24,
     alphaToCoverage: false,
     emissive: new Color(0x000000),
     emissiveIntensity: 0,
@@ -179,7 +180,7 @@ export function makeGrove(data: Grove, center: number) {
   card.onBeforeCompile = (shader) => {
     shader.uniforms.uWind = breeze;
     shader.vertexShader =
-      "uniform float uWind;\nvarying float vLocalY;\n" +
+      "uniform float uWind;\nvarying float vLocalY;\nvarying vec3 vViewCrownDir;\n" +
       shader.vertexShader
         .replace(
           "#include <begin_vertex>",
@@ -193,39 +194,62 @@ export function makeGrove(data: Grove, center: number) {
            #endif`,
         )
         .replace(
+          "#include <project_vertex>",
+          `#include <project_vertex>
+           vec3 crownLocal = normalize(vec3(position.x, max(0.35, position.y * 0.40 + 1.4), position.z));
+           #ifdef USE_INSTANCING
+             vec3 crownWorld = normalize(mat3(modelMatrix) * (mat3(instanceMatrix) * crownLocal));
+           #else
+             vec3 crownWorld = normalize(mat3(modelMatrix) * crownLocal);
+           #endif
+           vViewCrownDir = normalize((viewMatrix * vec4(crownWorld, 0.0)).xyz);`,
+        )
+        .replace(
           "#include <color_vertex>",
           `#include <color_vertex>
            #ifdef USE_INSTANCING_COLOR
-             vColor.xyz = mix(vec3(1.0), instanceColor.xyz, 0.36);
+             vec3 instCol = clamp(instanceColor.xyz, vec3(0.45), vec3(1.02));
+             float instLuma = dot(instCol, vec3(0.2126, 0.7152, 0.0722));
+             instCol = mix(instCol, instCol * (0.78 / max(instLuma, 0.001)), smoothstep(0.78, 1.0, instLuma));
+             vColor.xyz = mix(vec3(1.0), instCol, 0.38);
            #endif`,
         );
-    // Undo DoubleSide backface flip, blend toward spherized dome normal, apply vertical AO + backlit SSS
+    // Three.js normal_fragment_begin already flips DoubleSide backfaces toward camera.
+    // Blend toward spherized outward crown + world-up normal with soft vertical AO, mip alpha compensation, and backlit SSS.
     shader.fragmentShader =
-      "varying float vLocalY;\n" +
+      "varying float vLocalY;\nvarying vec3 vViewCrownDir;\n" +
       shader.fragmentShader
+        .replace(
+          "#include <alphatest_fragment>",
+          `#ifdef USE_MAP
+             vec2 duvMip = max(abs(dFdx(vMapUv)), abs(dFdy(vMapUv))) * 1024.0;
+             float mipEst = clamp(log2(max(max(duvMip.x, duvMip.y), 1.0)), 0.0, 5.0);
+             diffuseColor.a = clamp(diffuseColor.a * (1.0 + mipEst * 0.22), 0.0, 1.0);
+           #endif
+           #include <alphatest_fragment>`,
+        )
         .replace(
           "#include <color_fragment>",
           `#include <color_fragment>
-           diffuseColor.rgb = pow(max(diffuseColor.rgb, vec3(0.0001)), vec3(0.82)) * 1.22;
-           diffuseColor.rgb *= mix(0.64, 1.0, vLocalY);`,
+           diffuseColor.rgb = max(diffuseColor.rgb * 1.26, vec3(0.0));
+           diffuseColor.rgb *= mix(0.66, 1.0, vLocalY);`,
         )
         .replace(
           "#include <normal_fragment_maps>",
           `#include <normal_fragment_maps>
-           float fdir = gl_FrontFacing ? 1.0 : -1.0;
-           normal *= fdir;
            vec3 viewUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-           vec3 domeBias = normalize(viewUp + normalize(vViewPosition) * 0.14);
-           normal = normalize(mix(normal, domeBias, 0.36));`,
+           vec3 crownDome = normalize(vViewCrownDir + viewUp * 0.65);
+           normal = normalize(mix(normal, crownDome, 0.72));`,
         )
         .replace(
           "#include <lights_fragment_end>",
           `#include <lights_fragment_end>
-           reflectedLight.directSpecular *= 0.08;
-           reflectedLight.indirectSpecular *= 0.08;
+           reflectedLight.directSpecular *= 0.14;
+           reflectedLight.indirectSpecular *= 0.14;
            #if ( NUM_DIR_LIGHTS > 0 )
-             float backSss = pow(saturate(dot(geometryViewDir, -directionalLights[0].direction)), 3.0);
-             reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * vec3(0.42, 0.56, 0.14) * backSss * RECIPROCAL_PI;
+             float backSss = pow(saturate(dot(geometryViewDir, -directionalLights[0].direction)), 4.0);
+             vec3 sssLight = min(directionalLights[0].color, vec3(1.8));
+             reflectedLight.directDiffuse += diffuseColor.rgb * sssLight * vec3(0.24, 0.42, 0.06) * backSss * RECIPROCAL_PI;
            #endif`,
         );
   };

@@ -267,13 +267,13 @@ def bake_leaves_atlas(bark_path: Path):
         scene.world = bpy.data.worlds.new("World")
     scene.world.use_nodes = True
     bg = scene.world.node_tree.nodes["Background"]
-    bg.inputs[0].default_value = (0.62, 0.72, 0.80, 1.0)
-    bg.inputs[1].default_value = 1.05
+    bg.inputs[0].default_value = (0.64, 0.74, 0.82, 1.0)
+    bg.inputs[1].default_value = 1.12
 
     bpy.ops.object.light_add(type="SUN", location=(6, -10, 12))
     sun = bpy.context.object
     sun.rotation_euler = Vector((0.35, -0.55, 0.65)).to_track_quat("-Z", "Y").to_euler()
-    sun.data.energy = 2.55
+    sun.data.energy = 2.65
     sun.data.angle = 0.35
 
     bark_img = bpy.data.images.load(str(bark_path))
@@ -290,17 +290,16 @@ def bake_leaves_atlas(bark_path: Path):
     cam.data.clip_end = 50.0
     scene.camera = cam
 
-    # Species quad definitions matching leaf/card quadrant convention:
-    # TL=(0,0) Baltic Pine, TR=(512,0) Aleppo Pine, BL=(0,512) Oak/Hornbeam, BR=(512,512) Black Alder
+    # TL=(0,0) Baltic Pine, TR=(512,0) Aleppo Pine, BL=(0,512) Poplar/Alamo (tall columnar), BR=(512,512) Leafy/Alder (broad)
     specs = [
         ("pines", EX / "pine/Tree_Baltic_Pine_01_A.usd", ["Branch01", "Branch02", "Branch03"],
-         (0.024, 0.072, 0.018), (0.058, 0.145, 0.030), (0, 0)),
+         (0.036, 0.105, 0.024), (0.088, 0.215, 0.044), (0, 0)),
         ("araucaria", EX / "aleppo/Tree_Aleppo_Pine_01_A.usd", ["Twig_Alive1"],
-         (0.022, 0.068, 0.018), (0.052, 0.135, 0.028), (512, 0)),
-        ("leafy", EX / "hornbeam/Tree_English_Oak_Forest_01_A.usd", ["ASY_Branches_A", "ASY_Branches_B"],
-         (0.020, 0.064, 0.016), (0.050, 0.132, 0.026), (0, 512)),
-        ("poplar", EX / "alder/Tree_Black_Alder_01_A.usd", ["Twig1_alive", "Twig2_alive"],
-         (0.028, 0.084, 0.018), (0.072, 0.175, 0.030), (512, 512)),
+         (0.032, 0.095, 0.022), (0.078, 0.195, 0.040), (512, 0)),
+        ("poplar", EX / "hornbeam/Tree_English_Oak_Forest_01_A.usd", ["ASY_Branches_A", "ASY_Branches_B"],
+         (0.034, 0.098, 0.020), (0.082, 0.205, 0.040), (0, 512)),
+        ("leafy", EX / "alder/Tree_Black_Alder_01_A.usd", ["Twig1_alive", "Twig2_alive"],
+         (0.030, 0.088, 0.020), (0.072, 0.185, 0.038), (512, 512)),
     ]
 
     for key, usd_path, pnames, c_base, c_tip, quad_xy in specs:
@@ -442,7 +441,7 @@ def extract_mesh_buffers(
     obj: bpy.types.Object,
     uv_bounds: tuple[float, float, float, float],
     wrap_uv: bool = True,
-    ao_range: tuple[float, float] = (0.52, 0.96),
+    ao_range: tuple[float, float] = (0.62, 0.98),
     is_foliage_shading: bool = False,
     cylindrical_uv: bool = False,
 ):
@@ -578,9 +577,9 @@ def transform_verts_y_up(verts, sx: float, sy: float, sz: float, y_base: float, 
 TREE_SPECS = [
     ("pines",     EX / "pine/Tree_Baltic_Pine_01_A.usd",            10.2, (0.00, 0.50, 0.50, 1.00), "TL"),
     ("araucaria", EX / "aleppo/Tree_Aleppo_Pine_01_A.usd",          10.8, (0.50, 1.00, 0.50, 1.00), "TR"),
-    ("leafy",     EX / "hornbeam/Tree_English_Oak_Forest_01_A.usd",  8.0, (0.00, 0.50, 0.00, 0.50), "BL"),
-    ("peumo",     EX / "hornbeam/Tree_English_Oak_Forest_01_B.usd",  7.0, (0.00, 0.50, 0.00, 0.50), None),
-    ("poplar",    EX / "alder/Tree_Black_Alder_01_A.usd",           13.0, (0.50, 1.00, 0.00, 0.50), "BR"),
+    ("poplar",    EX / "hornbeam/Tree_English_Oak_Forest_01_A.usd", 12.6, (0.00, 0.50, 0.00, 0.50), "BL"),
+    ("leafy",     EX / "alder/Tree_Black_Alder_01_A.usd",            9.2, (0.50, 1.00, 0.00, 0.50), "BR"),
+    ("peumo",     EX / "hornbeam/Tree_English_Oak_Forest_01_B.usd",  7.6, (0.50, 1.00, 0.00, 0.50), None),
 ]
 
 
@@ -664,7 +663,7 @@ def make_canopy_from_instancer(
     rng = random.Random(42)
     for cx, cy, cz, dir_y, inst_s, world_span in picked:
         # Keep branchlet cards full and airy so crowns hold cohesive volume
-        w = min(2.35, max(1.18, min(card_size * 0.98, world_span * 0.95))) * (0.85 + 0.24 * inst_s) * rng.uniform(0.90, 1.12)
+        w = min(2.60, max(1.36, min(card_size * 1.08, world_span * 1.02))) * (0.88 + 0.24 * inst_s) * rng.uniform(0.92, 1.12)
         h = w * rng.uniform(0.96, 1.16)
         fwd = dir_y
         ref = Vector((0, 1, 0)) if abs(fwd.y) < 0.92 else Vector((1, 0, 0))
@@ -677,7 +676,7 @@ def make_canopy_from_instancer(
 
         hr = max(0.0, min(1.0, (cy - target_h * 0.15) / (target_h * 0.85)))
         rr = min(1.0, math.hypot(cx, cz) / max_r)
-        ao = 0.44 + 0.54 * (0.45 * hr + 0.55 * rr)
+        ao = 0.62 + 0.36 * (0.45 * hr + 0.55 * rr)
 
         for cross_ang in (0.0, math.pi * 0.48):
             ca, sa = math.cos(cross_ang), math.sin(cross_ang)
@@ -785,12 +784,12 @@ def process_trees(bark_path: Path, leaves_path: Path):
     tex.extension = "CLIP"
     hsv = nt.nodes.new("ShaderNodeHueSaturation")
     hsv.inputs["Saturation"].default_value = 1.08
-    hsv.inputs["Value"].default_value = 1.95
+    hsv.inputs["Value"].default_value = 1.75
     transp = nt.nodes.new("ShaderNodeBsdfTransparent")
     mix = nt.nodes.new("ShaderNodeMixShader")
     gt = nt.nodes.new("ShaderNodeMath")
     gt.operation = "GREATER_THAN"
-    gt.inputs[1].default_value = 0.28
+    gt.inputs[1].default_value = 0.22
     nt.links.new(tex.outputs["Color"], hsv.inputs["Color"])
     nt.links.new(hsv.outputs["Color"], bsdf.inputs["Base Color"])
     nt.links.new(hsv.outputs["Color"], translucent.inputs["Color"])
@@ -857,9 +856,9 @@ def process_trees(bark_path: Path, leaves_path: Path):
                 for px, py, pz, nx, ny, nz, u, v, ao in verts
             ]
 
-        sil_cards = 340 if key in ("araucaria", "poplar") else 270
-        can_cards = 155 if key in ("araucaria", "poplar") else 135
-        card_sz = 1.88 if key == "araucaria" else (1.82 if key == "poplar" else (1.72 if key == "pines" else 1.78))
+        sil_cards = 360 if key in ("araucaria", "leafy") else 300
+        can_cards = 165 if key in ("araucaria", "leafy") else 145
+        card_sz = 1.95 if key == "araucaria" else (1.90 if key == "leafy" else (1.82 if key == "pines" else 1.85))
         dense_v, dense_i = make_canopy_from_instancer(
             st, pi_p, target_h, raw_h, raw_cx, raw_cz, leaf_quad, card_count=sil_cards, card_size=card_sz, raw_ymin=raw_ymin
         )
@@ -915,7 +914,7 @@ def process_trees(bark_path: Path, leaves_path: Path):
             bpy.context.view_layer.objects.active = ob_trunk
             bpy.ops.object.modifier_apply(modifier=mod.name)
 
-        tr_v, tr_i = extract_mesh_buffers(ob_trunk, bark_uv, ao_range=(0.48, 0.92), cylindrical_uv=True)
+        tr_v, tr_i = extract_mesh_buffers(ob_trunk, bark_uv, ao_range=(0.62, 0.96), cylindrical_uv=True)
         tr_v = scale_trunk_uniform(tr_v)
         tr_v = [(x, min(y, trunk_cap_h), z, nx, ny, nz, u, v, ao) for x, y, z, nx, ny, nz, u, v, ao in tr_v]
         bpy.data.objects.remove(ob_trunk, do_unlink=True)
@@ -1009,7 +1008,7 @@ def process_props(meshes: dict):
                 mod.ratio = tris / len(ob.data.polygons)
                 bpy.context.view_layer.objects.active = ob
                 bpy.ops.object.modifier_apply(modifier=mod.name)
-            v, i = extract_mesh_buffers(ob, cell_uv_bounds(slot_name, pad=0.008), wrap_uv=True, ao_range=(0.52, 0.96))
+            v, i = extract_mesh_buffers(ob, cell_uv_bounds(slot_name, pad=0.008), wrap_uv=True, ao_range=(0.62, 0.98))
             v = transform_verts_y_up(v, sx=sx, sy=sy, sz=sz, y_base=y_base, rot_y=rot_y)
             meshes[key] = (v, i, 0)
             bpy.data.objects.remove(ob, do_unlink=True)
@@ -1046,7 +1045,7 @@ def process_props(meshes: dict):
         bpy.context.scene.collection.objects.link(ob)
         keep_selected_islands(ob, tris, scale_islands=sc_isl)
         v, i = extract_mesh_buffers(
-            ob, cell_uv_bounds("boxwood", pad=0.008), wrap_uv=False, ao_range=(0.46, 0.96), is_foliage_shading=True
+            ob, cell_uv_bounds("boxwood", pad=0.008), wrap_uv=False, ao_range=(0.62, 0.98), is_foliage_shading=True
         )
         v = transform_verts_y_up(v, sx=2.15, sy=1.74, sz=2.15, y_base=0.48)
         meshes[key] = (v, i, 0)
@@ -1068,7 +1067,7 @@ def process_props(meshes: dict):
             if len(ob.data.polygons) > tris:
                 keep_selected_islands(ob, tris, scale_islands=sc_isl)
             v, i = extract_mesh_buffers(
-                ob, cell_uv_bounds("grass", pad=0.008), wrap_uv=False, ao_range=(0.54, 0.98), is_foliage_shading=True
+                ob, cell_uv_bounds("grass", pad=0.008), wrap_uv=False, ao_range=(0.64, 0.98), is_foliage_shading=True
             )
             v = transform_verts_y_up(v, sx=dims[0], sy=dims[1], sz=dims[2], y_base=dims[3])
             meshes[key] = (v, i, 0)
@@ -1115,7 +1114,7 @@ def write_rscn(meshes: dict, path: Path):
             qv = min(65535, max(0, int(round(min(1.0, max(0.0, v)) * 65535.0))))
             chunks += struct.pack("<2H", qu, qv)
         for x, y, z, nx, ny, nz, u, v, ao in verts:
-            qa = min(255, max(0, int(round(min(1.0, max(0.42, ao)) * 255.0))))
+            qa = min(255, max(0, int(round(min(1.0, max(0.62, ao)) * 255.0))))
             chunks += struct.pack("<B", qa)
         # Pad indices to 2-byte alignment
         if len(chunks) % 2 != 0:

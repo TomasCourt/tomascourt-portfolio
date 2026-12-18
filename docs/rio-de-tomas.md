@@ -167,13 +167,27 @@ Para probar una metodología nativa tipo `.werkkzeug` / `manifold-3d` / `cesium-
 
 ## Rama de fotorrealismo PBR (`feat/photoreal-fab-pbr`)
 
-Sobre `exp/cpp-wasm-assets`, esta rama sustituye los mapas planos y mallas simples por materiales PBR de Quixel Megascans, iluminación basada en imagen (IBL), posprocesamiento fílmico y botánica patagónica en Cycles:
+Sobre `exp/cpp-wasm-assets`, esta rama sustituye los mapas planos y mallas simples por materiales PBR de Quixel Megascans, iluminación basada en imagen (IBL), posprocesamiento fílmico y botánica patagónica en Cycles, validados en tres ciclos de auditoría visual (**Neon Critic + Council**: **`4,3 → 8,5 / 10` global**, **`8,57 / 10`** promedio por capítulo):
 
-- **Color fílmico, sombras reales y atmósfera (`main.ts`, `atmosphere.ts`, `sky.ts`, `ibl.ts`)**: mapeo tonal `AgXToneMapping` (`exposure` `1,02–1,10`), sombras direccionales `PCFSoftShadowMap` en todos los perfiles de escritorio (`1024–2048 px`, frustum de `±85 m`), `UnrealBloomPass` selectivo (`threshold 0,86`) + pase `FilmicGradeShader` (gradación, viñeta y grano sutil), IBL cúbica PMREM (`0,24–0,36`) y perspectiva aérea exponencial con dispersión Mie/Rayleigh.
-- **Terreno PBR y agua glacial (`terrain.ts`, `water.ts`, `scripts/build_pbr_atlases.py`)**: terreno (`river-ground.jpg` `435.934` B + `river-ground-pbr.webp` `314.372` B) con musgo/roca andina, oscurecimiento en cárcavas y detalle triplanar hasta `1.450 m`; agua glacial con absorción Beer-Lambert (`#0b2430` / `#1f5358`), normales de flujo de 3 octavas, Fresnel Schlick + reflejo planar `uMirror`, destellos GGX y desvanecimiento continuo en el nacimiento.
-- **Botánica Valdiviana Cycles y escaneos (`scripts/bake_fab_scans.py`, `src/scene/scanPack.ts`, `src/scene/vegetation.ts`)**: `river-scans.bin` (`334.370` B, 22 mallas), `river-scans.webp` (`568.792` B), `river-scans-pbr.webp` (`399.202` B), `river-leaves.webp` (`127.888` B) y `river-silhouettes.webp` (`104.046` B) con decodificación de AO `1,0/255` (`0,42–1,0`), dilatación por media vecina, supresión de brillo especular en follaje, traslucidez SSS cálida-esmeralda y rango 3D cercano ampliado (`65–210 m`) con sombra proyectada.
-- **Arquitectura Patagónica, muelles y costa en C++/Wasm (`landmarks.ts`, `landmarks.cpp`, `world_math.cpp`, `river_assets.wasm` `162.013` B)**: atlas artesanal `river-craft.webp` (`226.248` B) + `river-craft-pbr.webp` (`100.924` B), techos de pizarra carbón, cobre oxidado y cedro oscuro sobre zócalos de piedra, ventanas con brillo ámbar cálido interior, bolardos/cajas/faroles en muelles con `castShadow`/`receiveShadow`, acantilados de granito agrupados al faro y rodales FBM mixtos con vista libre hacia letreros y tarjetas.
-- **Métricas verificadas en compilación de producción (`npm run test:river` + Edge D3D11 headless)**: `0` errores de consola, `33–87` llamadas de dibujado, `63–77 fps` sostenidos en escritorio (`58–86 fps` iniciales en las 6 paradas a `1440×900`, Intel UHD Graphics) y `97–115 fps` en móvil (`390×844`, `DPR 1,25`) con `0 px` de desborde horizontal.
+- **Botánica Valdiviana y escaneos (`vegetation.ts`, `scanPack.ts`, `scripts/bake_fab_scans.py`, `scripts/build_pbr_atlases.py`)**: eliminada inversión de normales `DoubleSide`, `alphaToCoverage: false` en RT no-MSAA, dilatación RGB de 18 pasadas sin sangrado oscuro, AO `0,62–1,0`, `SILHOUETTES` corregido 1:1 (`poplar`/`leafy`), estrella radial de 4 planos sin discos horizontales, SSS esmeralda-dorado y rango 3D cercano (`65–210 m`) con sombra proyectada. Activos: `river-scans.bin` (`341.170` B, 22 mallas), `river-scans.webp` (`572.014` B), `river-scans-pbr.webp` (`399.202` B), `river-leaves.webp` (`146.550` B), `river-silhouettes.webp` (`85.578` B).
+- **Terreno PBR y agua glacial (`terrain.ts`, `water.ts`)**: terreno (`river-ground.jpg` `435.934` B + `river-ground-pbr.webp` `314.372` B) en capa `1` de reflejo, detalle triplanar reforzado en acantilados (`wn.y < 0,80`), estratos sedimentarios, musgo y cárcavas oscurecidas; agua con textura capilar/espuma `256×256` en 3 marcos rotados asimétricos (sin costura en espiga), `across = 18`, reflejo planar `uMirror`, absorción Beer-Lambert, destellos GGX acotados en `#contacto` y espuma en el nacimiento.
+- **Cielo, atmósfera, VFX y placas (`sky.ts`, `atmosphere.ts`, `ibl.ts`, `particles.ts`, `glow.ts`, `textures.ts`)**: 3 capas suaves de cordillera andina con oclusión del disco solar tras las cumbres, rayos crepusculares en `#top`/`#pitches`, crepúsculo azul-ámbar en `#proyectos` (`elev ~3,4°`, `lamps 0,88`), luna cobalto en `#contacto` (`Crush<10: 12,5% → 7,2%`), cintas de niebla ribereña instanciadas, bandada de 3 aves, luciérnagas y placas de cedro oscuro grabadas con remaches y latón.
+- **Arquitectura, costa y dispersión en C++/Wasm (`world_math.cpp`, `landmarks.cpp`, `landmarks.ts`, `river_assets.wasm` `170.854` B)**: columnas exteriores más finas y suavizado Nyquist en `#top`, anfiteatro de manantial con 15 rocas musgosas y cascada suave, estratos de basalto y falda rocosa sumergida en `#contacto`, regla de soledad para árboles altos (`above > 26 m`), bargeboards/contraventanas/caballetes/jardineras, botes meciendo, faroles `1,5×` en `#proyectos`, cine al aire libre ajustado a proporción real con haz FBM ámbar y halo radial exponencial en el faro.
+- **Cámara, posproceso y UX multidispositivo (`main.ts`, `frameClock.ts`, `camera.ts`, `global.css`)**: `AgXToneMapping`, `PCFSoftShadowMap` (`±62 m`, `2048 px` en `tier >= 2`), `FilmicGradeShader` con proxy perceptual sRGB, reflejo planar desde `tier >= 1`, escritorios nativos a `DPR 1,0`, encuadre vertical sin colisión en tablet/móvil (`768×1024`, `375×812`) y **`0` objetivos táctiles `< 44×44 px`**.
+
+### Scorecard Antes → Después (`scripts/eval_visuals.mjs` + Neon Critic)
+
+| Dimensión / Parada | Baseline | Rev 3.1 Final |
+| --- | ---: | ---: |
+| **Nota global Awwwards (Neon Critic)** | **`4,3 / 10`** | **`8,5 / 10`** |
+| Árboles y follaje / Terreno y acantilados | `3,4` / `3,8` | **`7,8` / `8,3`** |
+| Agua y reflejos / Arquitectura y hitos | `4,1` / `3,9` | **`8,0` / `8,1`** |
+| Luz y atmósfera / Mundo vivo | `4,5` / `3,5` | **`8,6` / `7,9`** |
+| Tipografía, HUD, tablet y móvil | `6,2` | **`9,3`** |
+| `#top` · `#job-tecton` · `#job-didactate` | `4,8` · `3,6` · `3,5` | **`7,9` · `8,4` · `8,7`** |
+| `#proyectos` · `#pitches` · `#contacto` | `5,2` · `3,8` · `5,5` | **`8,9` · `8,6` · `8,9`** |
+| Escritorio `1440×900` (`rafFps`, `calls`, `DPR`) | `Q1 / 0,80`, `33–87`, `0` err | `Q1 / 1,00`, **`57–75 fps`**, **`37–89` calls**, `0` err |
+| Tablet `768×1024` / Móvil `375×812` (`rafFps`) | `84–94` / `144` (`4` `<44px`) | **`62–89` / `119–133 fps`** (`0` `<44px`, `0 px` ovf) |
 
 ## Evidencia y límites
 

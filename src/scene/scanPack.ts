@@ -125,7 +125,7 @@ function decodeRscn(buf: ArrayBuffer): void {
     }
     const inv255Scale = 1.0 / 255;
     for (let i = 0; i < vc; i++) {
-      const ao = Math.max(0.42, dv.getUint8(p++) * inv255Scale);
+      const ao = Math.max(0.62, dv.getUint8(p++) * inv255Scale);
       col[i * 3] = ao;
       col[i * 3 + 1] = ao;
       col[i * 3 + 2] = ao;
@@ -225,12 +225,12 @@ export function createScanMaterial(opts: ScanMaterialOptions): MeshStandardMater
   const mat = new MeshStandardMaterial({
     ...(mapTex ? { map: mapTex } : {}),
     vertexColors: true,
-    roughness: opts.roughness ?? (isSolid ? 0.88 : 0.84),
+    roughness: opts.roughness ?? (isSolid ? 0.88 : 0.88),
     metalness: 0.02,
-    envMapIntensity: isSolid ? 1.0 : 0.16,
+    envMapIntensity: isSolid ? 1.0 : 0.36,
     side: isSolid ? FrontSide : DoubleSide,
-    alphaTest: isSolid ? 0 : (opts.alphaTest ?? 0.24),
-    alphaToCoverage: !isSolid,
+    alphaTest: isSolid ? 0 : (opts.alphaTest ?? (isCanopy ? 0.16 : 0.24)),
+    alphaToCoverage: false,
     emissive: opts.emissive !== undefined ? new Color(opts.emissive) : new Color(0x000000),
     emissiveIntensity: opts.emissiveIntensity ?? 0,
   });
@@ -240,6 +240,9 @@ export function createScanMaterial(opts: ScanMaterialOptions): MeshStandardMater
     shader.uniforms.uWind = opts.wind ?? { value: 0 };
 
     let vs = shader.vertexShader;
+    if (!isSolid) {
+      vs = "varying vec3 vViewCrownDir;\n" + vs;
+    }
     if (opts.wind) {
       vs = "uniform float uWind;\n" + vs.replace(
         "#include <begin_vertex>",
@@ -252,20 +255,39 @@ export function createScanMaterial(opts: ScanMaterialOptions): MeshStandardMater
          #endif`,
       );
     }
+    if (!isSolid) {
+      vs = vs.replace(
+        "#include <project_vertex>",
+        `#include <project_vertex>
+         vec3 crownLocal = normalize(vec3(position.x, max(0.35, position.y * 0.40 + 1.4), position.z));
+         #ifdef USE_INSTANCING
+           vec3 crownWorld = normalize(mat3(modelMatrix) * (mat3(instanceMatrix) * crownLocal));
+         #else
+           vec3 crownWorld = normalize(mat3(modelMatrix) * crownLocal);
+         #endif
+         vViewCrownDir = normalize((viewMatrix * vec4(crownWorld, 0.0)).xyz);`,
+      );
+    }
 
-    // Preserve AO in vColor while softening instanceColor so scan photography stays true to tone
+    // Preserve AO in vColor while clamping bright instanceColor so backlit trees stay rich emerald under AgX
     vs = vs.replace(
       "#include <color_vertex>",
       `#include <color_vertex>
        #if defined( USE_COLOR_ALPHA ) || defined( USE_COLOR )
          #ifdef USE_INSTANCING_COLOR
-           vColor.xyz = color.xyz * mix(vec3(1.0), instanceColor.xyz, ${tintWeight.toFixed(2)});
+           vec3 instCol = clamp(instanceColor.xyz, vec3(0.45), vec3(1.02));
+           float instLuma = dot(instCol, vec3(0.2126, 0.7152, 0.0722));
+           instCol = mix(instCol, instCol * (0.78 / max(instLuma, 0.001)), smoothstep(0.78, 1.0, instLuma));
+           vColor.xyz = color.xyz * mix(vec3(1.0), instCol, ${tintWeight.toFixed(2)});
          #endif
        #endif`,
     );
     shader.vertexShader = vs;
 
     let fs = shader.fragmentShader;
+    if (!isSolid) {
+      fs = "varying vec3 vViewCrownDir;\n" + fs;
+    }
     if (!isCanopy) {
       fs =
         "uniform sampler2D uScanPbr;\n" +
@@ -299,47 +321,48 @@ export function createScanMaterial(opts: ScanMaterialOptions): MeshStandardMater
              }
            #endif`;
 
-    // For DoubleSide foliage/canopy cards, undo Three.js backface normal flip and bias toward spherized outward/dome normal
+    // Three.js normal_fragment_begin already flips DoubleSide backfaces toward camera.
+    // Blend strongly toward spherized outward crown + world-up normal so foliage never shades pitch black.
     const foliageNormalFix = isSolid
       ? ""
-      : isCanopy
-        ? `
-           vec3 viewUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-           vec3 domeBias = normalize(viewUp + normalize(vViewPosition) * 0.12);
-           normal = normalize(mix(normal, domeBias, 0.28));`
-        : `
-           vec3 viewUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
-           vec3 domeBias = normalize(viewUp + normalize(vViewPosition) * 0.14);
-           normal = normalize(mix(normal, domeBias, 0.36));`;
-
-    const unflipNormal = isSolid
-      ? ""
       : `
-           float fdir = gl_FrontFacing ? 1.0 : -1.0;
-           normal *= fdir;`;
+           vec3 viewUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+           vec3 crownDome = normalize(vViewCrownDir + viewUp * 0.65);
+           normal = normalize(mix(normal, crownDome, 0.72));`;
 
     fs = fs.replace(
       "#include <normal_fragment_maps>",
-      `#include <normal_fragment_maps>${unflipNormal}${normalMapBody}${foliageNormalFix}`,
+      `#include <normal_fragment_maps>${normalMapBody}${foliageNormalFix}`,
     );
 
     if (isCanopy) {
-      fs = fs.replace(
-        "#include <color_fragment>",
-        `#include <color_fragment>
-         diffuseColor.rgb = pow(max(diffuseColor.rgb, vec3(0.0001)), vec3(0.82)) * 1.22;`,
-      );
+      fs = fs
+        .replace(
+          "#include <alphatest_fragment>",
+          `#ifdef USE_MAP
+             vec2 duvMip = max(abs(dFdx(vMapUv)), abs(dFdy(vMapUv))) * 1024.0;
+             float mipEst = clamp(log2(max(max(duvMip.x, duvMip.y), 1.0)), 0.0, 5.0);
+             diffuseColor.a = clamp(diffuseColor.a * (1.0 + mipEst * 0.22), 0.0, 1.0);
+           #endif
+           #include <alphatest_fragment>`,
+        )
+        .replace(
+          "#include <color_fragment>",
+          `#include <color_fragment>
+           diffuseColor.rgb = max(diffuseColor.rgb * 1.28, vec3(0.0));`,
+        );
     }
 
     if (!isSolid) {
       fs = fs.replace(
         "#include <lights_fragment_end>",
         `#include <lights_fragment_end>
-         reflectedLight.directSpecular *= 0.08;
-         reflectedLight.indirectSpecular *= 0.08;
+         reflectedLight.directSpecular *= 0.14;
+         reflectedLight.indirectSpecular *= 0.14;
          #if ( NUM_DIR_LIGHTS > 0 )
-           float backSss = pow(saturate(dot(geometryViewDir, -directionalLights[0].direction)), 3.0);
-           reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * vec3(0.42, 0.56, 0.14) * backSss * RECIPROCAL_PI;
+           float backSss = pow(saturate(dot(geometryViewDir, -directionalLights[0].direction)), 4.0);
+           vec3 sssLight = min(directionalLights[0].color, vec3(1.8));
+           reflectedLight.directDiffuse += diffuseColor.rgb * sssLight * vec3(0.24, 0.42, 0.06) * backSss * RECIPROCAL_PI;
          #endif`,
       );
     }

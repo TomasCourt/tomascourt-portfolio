@@ -43,6 +43,7 @@ export function terrainJobs(material: MeshStandardMaterial, quality: Quality) {
     const mesh = new Mesh(geo, material);
     mesh.matrixAutoUpdate = false;
     mesh.receiveShadow = true;
+    mesh.layers.enable(1);
     mesh.userData.s = center;
     return mesh;
   }
@@ -115,22 +116,28 @@ export const groundGLSL = /* glsl */ `
     // Enrich flat village terraces & break up hillside shading bands with multi-scale FBM.
     float flatMask = smoothstep(0.84, 0.97, wn.y) * (1.0 - smoothstep(0.15, 0.55, biome.y));
     float slopeMask = smoothstep(0.08, 0.45, 1.0 - wn.y);
+    float cliffFace = 1.0 - smoothstep(0.68, 0.84, wn.y);
     float nTerrace = groundFbm(p.xz * 0.068 + vec2(3.7, -2.1));
     float nMeadow = groundFbm(p.xz * 0.19 - vec2(5.4, 8.2));
     float nSlope = groundFbm(mat2(0.707, -0.707, 0.707, 0.707) * p.xz * 0.026 + vec2(11.3, 4.7));
     float nStrata = groundFbm(vec2(p.x * 0.052 + p.y * 0.014, p.z * 0.052 - p.y * 0.012));
+    // Macro hillside meadow/heather/path octaves (0.008..0.025 freq) to eliminate Play-Doh olive slopes
+    float nMacroBiome = groundFbm(mat2(0.866, -0.5, 0.5, 0.866) * p.xz * 0.0095 + vec2(4.2, -7.8));
+    float nMacroPatch = groundFbm(mat2(0.643, 0.766, -0.766, 0.643) * p.xz * 0.022 + vec2(-9.1, 3.4));
 
     float bX = clamp(biome.x * mix(1.0, 0.35 + 0.72 * smoothstep(0.32, 0.72, nTerrace), flatMask)
       - flatMask * 0.24 * smoothstep(0.46, 0.76, nMeadow), 0.0, 1.0);
     float bZ = clamp(mix(biome.z, smoothstep(0.28, 0.76, nMeadow), 0.48 * flatMask)
-      + slopeMask * (nSlope - 0.48) * 0.65, 0.0, 1.0);
+      + slopeMask * (nSlope - 0.48) * 0.65
+      + (nMacroBiome - 0.5) * 0.45 * (1.0 - bX), 0.0, 1.0);
 
     // Steep snow-peak crag breakthrough (worldNormal.y < 0.76) reveals dark Andean cliff rock.
     float snow = smoothstep(0.42, 0.78, base.b);
     float steepRock = 1.0 - smoothstep(0.58, 0.78, wn.y);
     float rockBreak = snow * steepRock;
     float effSnow = snow * (1.0 - steepRock);
-    float bY = clamp(max(biome.y + slopeMask * (nStrata - 0.56) * 0.42, rockBreak), 0.0, 1.0);
+    // Force triplanar cliff rock weight strongly on steep slopes (wn.y < 0.80) so cliffs never fade flat grey
+    float bY = clamp(max(max(biome.y + slopeMask * (nStrata - 0.56) * 0.42, rockBreak), cliffFace * 0.92), 0.0, 1.0);
 
     float floorW = 1.0 - bX;
     float turfW = floorW * (1.0 - bY) * (1.0 - bZ);
@@ -139,8 +146,8 @@ export const groundGLSL = /* glsl */ `
     float gravelW = bX;
 
     float dist = length(p - cameraPosition);
-    float microFade = 1.0 - smoothstep(40.0, 240.0, dist);
-    float macroFade = 1.0 - smoothstep(950.0, 1450.0, dist);
+    float microFade = 1.0 - smoothstep(45.0, 260.0, dist);
+    float macroFade = 1.0 - smoothstep(1050.0, 1550.0, dist);
 
     // Gated Micro Megascans detail (0..240 m)
     vec3 detailMicro = vec3(0.0);
@@ -271,41 +278,64 @@ export const groundGLSL = /* glsl */ `
 
     // Restrict shoreline dampness strictly to immediate water-line fringe (biome.x > 0.65 & dark bank vertex attenuation).
     float luma = dot(base, vec3(0.35, 0.45, 0.2));
+    float springEase = smoothstep(232.0, 241.5, p.y);
     float wetBand = smoothstep(0.65, 0.94, biome.x) * (1.0 - smoothstep(0.14, 0.29, luma));
-    outWet = clamp(wetBand, 0.0, 1.0);
+    outWet = clamp(wetBand * (1.0 - springEase * 0.72), 0.0, 1.0);
 
     vec3 rockBase = mix(base, vec3(0.14, 0.14, 0.16), rockBreak * 0.92);
-    // Replace chartreuse-olive turf with deep Patagonian moss-emerald & subalpine heath (perturbed p.y prevents contour stripes)
+    // Smooth damp rim around high #top spring inflow so bowl mud doesn't read as a soot ring
+    float springRim = smoothstep(236.5, 241.0, p.y) * smoothstep(0.30, 0.80, biome.x) * (1.0 - smoothstep(0.18, 0.34, luma));
+    rockBase = mix(rockBase, vec3(0.24, 0.21, 0.185), springRim * 0.82);
+
+    // Replace Play-Doh olive turf with macro meadow / russet heather / subtle earthen game-trail patches
     float isTurf = (1.0 - snow) * (1.0 - bX) * (1.0 - bY * 0.75);
-    vec3 mossEmerald = vec3(0.055, 0.132, 0.058);
-    vec3 alpineHeath = vec3(0.095, 0.118, 0.068);
+    vec3 mossEmerald = vec3(0.045, 0.122, 0.052);
+    vec3 alpineHeath = vec3(0.105, 0.118, 0.064);
+    vec3 russetHeather = vec3(0.135, 0.092, 0.072);
+    vec3 trailEarth = vec3(0.165, 0.135, 0.105);
     float elevMix = smoothstep(65.0, 210.0, p.y + (nSlope - 0.5) * 46.0 + (nStrata - 0.5) * 26.0);
     vec3 patagonianTurf = mix(mossEmerald, alpineHeath, clamp(smoothstep(0.26, 0.74, nSlope) * 0.58 + elevMix * 0.42, 0.0, 1.0));
-    rockBase = mix(rockBase, patagonianTurf, isTurf * 0.72);
-    // Patagonian slate-granite & mineral strata on alpine rock
-    vec3 alpineRock = mix(vec3(0.14, 0.14, 0.16), vec3(0.21, 0.17, 0.15), smoothstep(0.32, 0.72, nStrata));
-    rockBase = mix(rockBase, alpineRock, bY * (1.0 - snow) * 0.45);
+    patagonianTurf = mix(patagonianTurf, russetHeather, smoothstep(0.56, 0.80, nMacroBiome) * 0.62);
+    float pathRibbon = smoothstep(0.46, 0.495, nMacroPatch) * (1.0 - smoothstep(0.505, 0.54, nMacroPatch)) * slopeMask * (1.0 - cliffFace);
+    patagonianTurf = mix(patagonianTurf, trailEarth, pathRibbon * 0.52);
+    rockBase = mix(rockBase, patagonianTurf, isTurf * 0.78);
+
+    // Patagonian slate-granite & vertical/tilted sedimentary cliff strata banding
+    float strataCoord = p.y * 0.24 + (nStrata - 0.5) * 4.2 + sin(p.x * 0.018 + p.z * 0.016) * 2.2;
+    float strataBand = 0.5 + 0.5 * sin(strataCoord);
+    float strataCrack = smoothstep(0.08, 0.28, abs(fract(strataCoord * 0.35 + nStrata * 0.4) - 0.5));
+    vec3 alpineRock = mix(vec3(0.095, 0.10, 0.12), vec3(0.23, 0.185, 0.155), smoothstep(0.24, 0.80, strataBand * 0.62 + nStrata * 0.38));
+    rockBase = mix(rockBase, alpineRock, clamp(max(bY * (1.0 - snow) * 0.52, cliffFace * (1.0 - effSnow) * 0.70), 0.0, 1.0));
+
+    // Lush moss overhang on horizontal rock ledges & cliff shoulders (wn.y > 0.65)
+    float ledgeMoss = smoothstep(0.62, 0.82, wn.y) * smoothstep(0.10, 0.52, max(bY, slopeMask * 0.6)) * (1.0 - snow) * (1.0 - bX);
+    ledgeMoss *= smoothstep(0.30, 0.70, nMeadow * 0.55 + nSlope * 0.45);
+    vec3 overhangCol = mix(vec3(0.048, 0.125, 0.055), vec3(0.092, 0.142, 0.052), nTerrace);
+    rockBase = mix(rockBase, overhangCol, ledgeMoss * 0.68);
+
     // Organic FBM mottling on hillside meadows & flat village terraces
-    float hillPatch = mix(0.82, 1.14, nSlope * 0.62 + nStrata * 0.38);
+    float hillPatch = mix(0.78, 1.16, nSlope * 0.48 + nMacroPatch * 0.30 + nStrata * 0.22);
     rockBase *= mix(1.0, hillPatch, slopeMask * (1.0 - snow));
     vec3 terraceTint = mix(vec3(0.11, 0.16, 0.08), vec3(0.15, 0.13, 0.10), smoothstep(0.35, 0.72, nTerrace));
     rockBase = mix(rockBase, mix(rockBase, terraceTint, 0.42), flatMask * (1.0 - snow) * (1.0 - outWet));
 
-    vec3 shadedDetail = mix(rockBase * (0.48 + detail * 1.34), detail * 0.88, 0.32);
-    // Dark wet shoreline cobbles at water-line fringe (softer at high alpine spring rim so meltwater blends cleanly)
-    float springEase = smoothstep(236.0, 241.5, p.y);
+    vec3 shadedDetail = mix(rockBase * (0.46 + detail * 1.38), detail * 0.88, 0.34);
+    // Dark wet shoreline cobbles at water-line fringe (softer at high alpine spring rim)
     vec3 wetCobble = mix(shadedDetail * mix(0.80, 0.90, springEase), vec3(0.075, 0.075, 0.072), 0.45 * (1.0 - 0.65 * springEase));
     shadedDetail = mix(shadedDetail, wetCobble, outWet);
-    // Gully cavity & micro-crevice darkening
-    float crevice = smoothstep(0.55, 0.22, detail.r) * 0.20;
-    shadedDetail *= clamp(1.0 - gully * 0.32 - crevice * (1.0 - effSnow), 0.52, 1.0);
+    // Gully cavity, strata-crack & micro-crevice darkening (kept gentle enough to preserve coastal cliff detail)
+    float crevice = smoothstep(0.55, 0.22, detail.r) * 0.22;
+    float rockCrackShade = mix(1.0, mix(0.74, 1.0, strataCrack), cliffFace * (1.0 - effSnow));
+    shadedDetail *= rockCrackShade * clamp(1.0 - gully * 0.28 - crevice * (1.0 - effSnow), 0.58, 1.0);
 
-    // Stronger macro contrast (62% far -> 100% near) out to 1,450 m; steep crags break cleanly through snow peaks.
-    float dMix = mix(0.62, 1.0, microFade) * macroFade * (1.0 - effSnow * 0.78);
+    // Force triplanar rock/albedo strength >= 0.88 on cliff faces (wn.y < 0.80) so cliffs never turn flat grey
+    float baseDMix = mix(0.64, 1.0, microFade) * macroFade * (1.0 - effSnow * 0.78);
+    float dMix = max(baseDMix, cliffFace * 0.88 * macroFade);
     outCol = mix(rockBase, shadedDetail, dMix);
 
-    // Stronger tangent-plane normal relief: 1.05 near -> 0.68 far out to 1,450 m.
-    float normGain = mix(0.68, 1.05, microFade) * macroFade * (1.0 - effSnow * 0.56);
+    // Raised tangent-plane normal relief: 1.45 near -> 0.74 far; >= 0.92 on steep cliff faces
+    float baseNormGain = mix(0.74, 1.45, microFade) * macroFade * (1.0 - effSnow * 0.52);
+    float normGain = max(baseNormGain, cliffFace * 0.92 * macroFade);
     vec3 upRef = abs(wn.y) < 0.92 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
     vec3 tX = normalize(cross(upRef, wn));
     vec3 tY = cross(wn, tX);
@@ -314,7 +344,7 @@ export const groundGLSL = /* glsl */ `
 
     // Wet matte stone/sand roughness >= 0.46 (never mirror-gloss 0.18).
     float baseRough = clamp(pbrMix.z, 0.46, 0.98);
-    outRough = mix(0.92, baseRough, mix(0.62, 1.0, microFade) * macroFade);
+    outRough = mix(0.92, baseRough, max(mix(0.62, 1.0, microFade), cliffFace * 0.88) * macroFade);
     outRough = max(0.46, mix(outRough, 0.48, outWet * 0.72));
   }
 `;

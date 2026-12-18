@@ -8,10 +8,11 @@ export class FrameClock {
   private sampleMs = 0;
   private frames = 0;
   private stable = 0;
+  private low = 0;
 
   reset() {
     this.deadline = this.previous = this.lastActive = -Infinity;
-    this.sampleMs = this.frames = this.stable = 0;
+    this.sampleMs = this.frames = this.stable = this.low = 0;
   }
 
   due(now: number, active: boolean, force: boolean) {
@@ -41,9 +42,17 @@ export class FrameClock {
   }
 
   nextTier(fps: number, tier: number, ceiling: number, floor = 0) {
-    this.stable = fps > 52 ? this.stable + 1 : 0;
-    if (fps < (tier > 1 ? 38 : 25)) return Math.max(floor, tier - 1);
-    if (this.stable < 3) return tier;
+    this.stable = fps > 55 ? this.stable + 1 : 0;
+    if (fps < (tier > 1 ? 35 : 25)) {
+      this.low++;
+      if (this.low >= 2) {
+        this.low = 0;
+        return Math.max(floor, tier - 1);
+      }
+      return tier;
+    }
+    this.low = 0;
+    if (this.stable < 2) return tier;
     this.stable = 0;
     return Math.min(ceiling, tier + 1);
   }

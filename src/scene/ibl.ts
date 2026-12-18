@@ -21,7 +21,7 @@ export interface IBLHandle {
   dispose(): void;
 }
 
-const PRESET_S = [40, 650, 1200, 2000, 2480, 2850] as const;
+const PRESET_S = [40, 650, 1200, 1840, 2320, 2800] as const;
 
 const SKY_VERT = /* glsl */ `
   varying vec3 vDir;
@@ -44,11 +44,13 @@ const SKY_FRAG = /* glsl */ `
     vec3 d = normalize(vDir);
     float h = d.y;
     vec3 col = mix(uHorizon, uZenith, pow(smoothstep(-0.04, 0.65, h), 0.7));
-    col = mix(col, uGround * 0.65, 1.0 - smoothstep(-0.28, 0.0, h));
+    // Gentle ground bounce without crushing undersides to black
+    col = mix(col, uGround * 0.92 + uHorizon * 0.08, 1.0 - smoothstep(-0.28, 0.0, h));
     float sd = max(dot(d, uSunDir), 0.0);
     float sunUp = smoothstep(-0.2, 0.08, uSunDir.y);
-    col += uSunColor * (pow(sd, 8.0) * 0.34 + pow(sd, 64.0) * 1.55) * sunUp;
-    col *= mix(1.0, 0.40, uNight);
+    col += uSunColor * (pow(sd, 8.0) * 0.36 + pow(sd, 64.0) * 1.65) * sunUp;
+    // Keep blue-hour and coastal night cubemaps luminous so shadow sides hold cobalt detail
+    col *= mix(1.0, 0.74, uNight);
     gl_FragColor = vec4(col, 1.0);
   }
 `;
@@ -109,11 +111,11 @@ export function createIBL(renderer: WebGLRenderer): IBLHandle {
       }
       const nextTex = targets[best]?.texture ?? null;
       if (scene.environment !== nextTex) scene.environment = nextTex;
-      const golden = Math.exp(-Math.pow((s - 2000) / 360, 2));
+      const twilight = Math.exp(-Math.pow((s - 1880) / 380, 2));
       const dayMid = 1 - smoothstep(0.25, 0.9, atmo.night);
-      const baseEnv = 0.24 + 0.08 * dayMid + 0.04 * golden;
-      scene.environmentIntensity = Math.min(0.36, Math.max(0.24, baseEnv));
-      hemi.intensity = atmo.hemiI * 0.82;
+      const baseEnv = 0.28 + 0.08 * dayMid + 0.07 * twilight;
+      scene.environmentIntensity = Math.min(0.42, Math.max(0.28, baseEnv));
+      hemi.intensity = atmo.hemiI;
     },
     dispose() {
       for (const rt of targets) rt.dispose();

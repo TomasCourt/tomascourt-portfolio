@@ -23,14 +23,17 @@ TILE = 512
 SCAN_TILE = 512
 
 
-def dilate_rgb(im: Image.Image, passes: int = 6, thresh: int = 96) -> Image.Image:
+def dilate_rgb(im: Image.Image, passes: int = 16, thresh: int = 96, fill_mean: bool = False) -> Image.Image:
     import numpy as np
     arr = np.asarray(im.convert("RGBA"), dtype=np.float32)
     rgb = arr[..., :3].copy()
     alpha = arr[..., 3]
     valid = alpha > float(thresh)
+    mean_rgb = rgb[valid].mean(axis=0) if valid.any() else np.array([48.0, 74.0, 38.0], dtype=np.float32)
     h, w = valid.shape
     for _ in range(passes):
+        if valid.all():
+            break
         acc_rgb = np.zeros_like(rgb)
         acc_cnt = np.zeros((h, w), dtype=np.float32)
         for dy in (-1, 0, 1):
@@ -45,8 +48,12 @@ def dilate_rgb(im: Image.Image, passes: int = 6, thresh: int = 96) -> Image.Imag
                 acc_rgb[y0_d:y1_d, x0_d:x1_d] += rgb[y0_s:y1_s, x0_s:x1_s] * m[..., None]
                 acc_cnt[y0_d:y1_d, x0_d:x1_d] += m
         fill = (~valid) & (acc_cnt > 0)
+        if not fill.any():
+            break
         rgb[fill] = acc_rgb[fill] / acc_cnt[fill, None]
         valid = valid | fill
+    if fill_mean and (~valid).any():
+        rgb[~valid] = mean_rgb
     out = np.dstack([np.clip(np.round(rgb), 0, 255), alpha]).astype(np.uint8)
     return Image.fromarray(out, "RGBA")
 
@@ -59,7 +66,7 @@ def load_ue_zip_surface(zip_name: str, is_foliage: bool = False, tile_u: int = 1
             base = Image.open(io.BytesIO(z.read(b_name))).convert("RGBA")
             o_name = [n for n in names if n.endswith("_1K_ORT.jpg")][0]
             orm = Image.open(io.BytesIO(z.read(o_name))).convert("RGB")
-            base = dilate_rgb(base, passes=6, thresh=64)
+            base = dilate_rgb(base, passes=12, thresh=64, fill_mean=True)
         else:
             b_name = [n for n in names if n.endswith("_1K_B.jpg")][0]
             base = Image.open(io.BytesIO(z.read(b_name))).convert("RGBA")
@@ -234,12 +241,24 @@ def build_scan_atlases():
 
 
 def pack_quads(prefix: str, out_path: Path, quads: list[tuple[str, tuple[int, int]]]):
+    import numpy as np
     atlas = Image.new("RGBA", (1024, 1024), (0, 0, 0, 0))
+    is_leaf = prefix == "leaf"
     for name, xy in quads:
         tile = Image.open(TMP / f"{prefix}_{name}.png").convert("RGBA").resize((512, 512), Image.Resampling.LANCZOS)
-        tile = dilate_rgb(tile, passes=6, thresh=112)
+        # Fully dilate valid leaf RGB outward and mean-fill remaining alpha=0 pixels so mipmaps NEVER bleed black
+        tile = dilate_rgb(tile, passes=18, thresh=104, fill_mean=True)
         r, g, b, a = tile.split()
-        a = a.point(lambda v: min(255, int(round(pow(v / 255.0, 0.78) * 255.0))))
+        if is_leaf:
+            # Gently thicken 1-2px pine/araucaria needles in alpha only (zero RGB brightening) for mipmap fullness
+            a_max = a.filter(ImageFilter.MaxFilter(3))
+            a_arr = np.asarray(a, dtype=np.float32)
+            am_arr = np.asarray(a_max, dtype=np.float32)
+            a_boost = np.maximum(a_arr, am_arr * 0.68)
+            a_boost = np.power(np.clip(a_boost / 255.0, 0.0, 1.0), 0.68) * 255.0
+            a = Image.fromarray(np.clip(np.round(a_boost), 0, 255).astype(np.uint8), "L")
+        else:
+            a = a.point(lambda v: min(255, int(round(pow(v / 255.0, 0.72) * 255.0))))
         tile = Image.merge("RGBA", (r, g, b, a))
         atlas.paste(tile, xy)
     atlas.save(out_path, "WEBP", quality=86, alpha_quality=92, method=6)
@@ -254,9 +273,9 @@ if __name__ == "__main__":
         build_scan_atlases()
     if mode == "--leaves":
         pack_quads("leaf", OUT / "river-leaves.webp", [
-            ("pines", (0, 0)), ("araucaria", (512, 0)), ("leafy", (0, 512)), ("poplar", (512, 512)),
+            ("pines", (0, 0)), ("araucaria", (512, 0)), ("poplar", (0, 512)), ("leafy", (512, 512)),
         ])
     elif mode == "--silhouettes":
         pack_quads("sil", OUT / "river-silhouettes.webp", [
-            ("pines", (0, 0)), ("araucaria", (512, 0)), ("leafy", (0, 512)), ("poplar", (512, 512)),
+            ("pines", (0, 0)), ("araucaria", (512, 0)), ("poplar", (0, 512)), ("leafy", (512, 512)),
         ])

@@ -132,11 +132,12 @@ double stretch(double v, double s) {
 }
 
 std::vector<double> lateral_columns(bool quality_high) {
-  double k = quality_high ? 1.0 : 1.6;
+  double k = quality_high ? 1.0 : 1.5;
   std::vector<double> half;
   double v = 0.0;
   while (v < kHalfSpan) {
-    double step = (v < 12.0 ? 0.9 : v < 50.0 ? 1.7 : v < 105.0 ? 4.2 : 9.0) * k;
+    // Tighter outer columns prevent 31m stretched triangles on #top canyon walls (still zero T-junctions globally)
+    double step = (v < 12.0 ? 0.95 : v < 50.0 ? 1.9 : v < 105.0 ? 2.8 : 3.2) * k;
     v = std::min(kHalfSpan, v + step);
     half.push_back(v);
   }
@@ -440,12 +441,58 @@ const MeshDesc& build_terrain_chunk(bool quality_high, int r0, int r1) {
   for (int rr = -1; rr <= nr; ++rr) {
     double s = S_MIN + (r0 + rr) * step_s;
     ss[rr + 1] = s;
+    RiverFrame f = frame_at(s);
+    double wl = water_level(s);
     for (int c = 0; c < nc; ++c) {
       double v = stretch(cols[c], s);
       vs[(rr + 1) * nc + c] = v;
-      hs[(rr + 1) * nc + c] = height_at(s, v);
+      double h = height_at(s, v);
+      double x = f.x + f.rx * v;
+      double z = f.z + f.rz * v;
+
+      // Broad mossy spring amphitheater shelf at #top (s = -24..+6) without steep dark wing hollows
+      if (s > -26.0 && s < 8.0 && std::fabs(v) < 24.0) {
+        double ds = (s + 7.5) / 13.5;
+        double dv = v / 12.5;
+        double d2 = ds * ds + dv * dv;
+        double basin_mask = 1.0 - smoothstep_d(0.35, 1.55, d2);
+        double shelf_n = fbm(x * 0.14 + 3.4, z * 0.14 - 1.9, 2);
+        double target_h = wl - 0.85 + smoothstep_d(-4.0, -18.0, s) * 1.1 + shelf_n * 0.45;
+        h = lerp_d(h, target_h, basin_mask * 0.65);
+      }
+
+      // Carve layered basalt/granite bedding strata along #contacto lighthouse headland face (s=2675..2800, v>28)
+      if (s > 2675.0 && s < 2805.0 && v > 28.0 && v < 102.0) {
+        double m_s = smoothstep_d(2675.0, 2698.0, s) * (1.0 - smoothstep_d(2775.0, 2805.0, s));
+        double m_v = smoothstep_d(28.0, 42.0, v) * (1.0 - smoothstep_d(88.0, 102.0, v));
+        double face_m = m_s * m_v * smoothstep_d(0.8, 4.5, h - wl) * (1.0 - smoothstep_d(15.5, 18.8, h - wl));
+        if (face_m > 0.001) {
+          double crag = ridged(x * 0.055 + 2.1, z * 0.055 - 4.3, 3) - 0.5;
+          double strata = std::sin(h * 1.15 + fbm(x * 0.04, z * 0.04, 2) * 2.6);
+          h += face_m * (crag * 3.1 + strata * 0.72);
+        }
+      }
+
+      hs[(rr + 1) * nc + c] = h;
     }
   }
+
+  // Nyquist-safe lateral smoothing on high stretched #top canyon ridges (reduces sawtooth triangle sparkles)
+  std::vector<double> hs_smooth = hs;
+  for (int rr = 0; rr < nr; ++rr) {
+    double s = ss[rr + 1];
+    if (s >= 180.0) continue;
+    double w_canyon = 1.0 - smoothstep_d(80.0, 180.0, s);
+    for (int c = 1; c < nc - 1; ++c) {
+      double av = std::fabs(vs[(rr + 1) * nc + c]);
+      if (av < 52.0) continue;
+      double w = w_canyon * smoothstep_d(52.0, 95.0, av) * 0.34;
+      double avg = 0.25 * (hs[(rr + 1) * nc + c - 1] + hs[(rr + 1) * nc + c + 1] +
+                           hs[rr * nc + c] + hs[(rr + 2) * nc + c]);
+      hs_smooth[(rr + 1) * nc + c] = lerp_d(hs[(rr + 1) * nc + c], avg, w);
+    }
+  }
+  hs.swap(hs_smooth);
 
   g_ter_pos.resize(nr * nc * 3);
   g_ter_col.resize(nr * nc * 3);
@@ -486,6 +533,15 @@ const MeshDesc& build_terrain_chunk(bool quality_high, int r0, int r1) {
       g_ter_biome[idx + 2] = static_cast<float>(smoothstep_d(-0.17, 0.32, patch + 0.16 * (1.0 - smoothstep_d(350.0, 750.0, s))));
 
       Vec3 tmp = ground_color(s, x, z, h, lerp_d(slope, slope * 1.15, 0.5));
+      // Blend wet basalt/granite coloration onto the carved #contacto headland face
+      if (s > 2675.0 && s < 2805.0 && v > 32.0 && slope > 0.20) {
+        static const Vec3 c_basalt = hex_col(0x3a3f48u);
+        static const Vec3 c_granite = hex_col(0x565c66u);
+        double basalt_w = smoothstep_d(2675.0, 2698.0, s) * (1.0 - smoothstep_d(2775.0, 2805.0, s)) *
+                          smoothstep_d(32.0, 44.0, v) * smoothstep_d(0.20, 0.45, slope);
+        double bn = fbm(x * 0.08, z * 0.08, 2) * 0.5 + 0.5;
+        tmp = lerp3(tmp, lerp3(c_basalt, c_granite, static_cast<float>(bn)), static_cast<float>(basalt_w * 0.85));
+      }
       double basin = (hs[(rr + 2) * nc + c] + hs[rr * nc + c] - 2.0 * h) / step_s;
       float occ = static_cast<float>(1.0 - 0.19 * smoothstep_d(0.0, 0.75, basin));
       g_ter_col[idx + 0] = tmp.x * occ;
@@ -565,12 +621,18 @@ const ScatterDesc& build_scatter(bool quality_high, double s_min, double s_max_b
     st.cols.push_back(1.0f + (tint.y - 1.0f) * weight);
     st.cols.push_back(1.0f + (tint.z - 1.0f) * weight);
 
-    if (key_id != 8 && key_id != 9 && key_id != 7 && slope < 0.16 && std::fabs(v) < 42.0 && h - water_level(s) < 3.2) {
-      double k = (key_id == 5 || key_id == 6) ? 1.05 : 2.35;
+    if (key_id != 8 && key_id != 9 && key_id != 7 && slope < 0.72 && std::fabs(v) < 120.0) {
+      double k = (key_id == 5 || key_id == 6) ? 1.12 : 2.45;
+      double dhds = (height_at(s + 1.2, v) - height_at(s - 1.2, v)) / 2.4;
+      double dhdv = (height_at(s, v + 1.2) - height_at(s, v - 1.2)) / 2.4;
+      double gx = -f.rx * dhdv - f.tx * dhds;
+      double gz = -f.rz * dhdv - f.tz * dhds;
+      float rx = static_cast<float>(std::clamp(std::atan(gz), -0.6, 0.6));
+      float rz = static_cast<float>(std::clamp(-std::atan(gx), -0.6, 0.6));
       Mat4 ms = Mat4::trs_xyz(
           {static_cast<float>(x), static_cast<float>(h + 0.08), static_cast<float>(z)},
-          {0.0f, 0.0f, 0.0f},
-          {static_cast<float>(k * size), 1.0f, static_cast<float>(k * size * 0.8)});
+          {rx, 0.0f, rz},
+          {static_cast<float>(k * size), 1.0f, static_cast<float>(k * size * 0.85)});
       auto& sh = g_scatter_stores[10];
       for (int i = 0; i < 16; ++i) sh.mats.push_back(ms.m[i]);
       sh.cols.push_back(1.0f); sh.cols.push_back(1.0f); sh.cols.push_back(1.0f);
@@ -584,12 +646,15 @@ const ScatterDesc& build_scatter(bool quality_high, double s_min, double s_max_b
     if (in_zone(ts, tv, 3.0)) return false;
     out_h = height_at(ts, tv);
     double twl = water_level(ts);
-    if (out_h - twl < 0.9 || out_h < 1.2) return false;
-    if (out_h - twl > 58.0) return false;
+    double above = out_h - twl;
+    if (above < 0.9 || out_h < 1.2) return false;
+    // Keep foreground hill crests clear of pin-stuck trees; favor terraces, saddles & gullies
+    double max_above = ts > 400.0 ? 44.0 : 54.0;
+    if (above > max_above) return false;
     out_slope = slope_at(ts, tv, out_h);
-    if (out_slope > 0.69) return false;
+    if (out_slope > (above > 22.0 ? 0.56 : 0.65)) return false;
     out_snow = smoothstep_d(320.0, 360.0, out_h);
-    if (out_snow > 0.25) return false;
+    if (out_snow > 0.20) return false;
     out_andes = 1.0 - smoothstep_d(420.0, 760.0, ts);
     return true;
   };
@@ -649,37 +714,49 @@ const ScatterDesc& build_scatter(bool quality_high, double s_min, double s_max_b
       place(5, s, v, h, size, set_hsl(h_val, s_val, l_val), slope);
       continue;
     }
-    if (snow > 0.25 || slope > 0.69 || above > 58.0) continue;
+    if (snow > 0.20 || slope > (above > 22.0 ? 0.56 : 0.65) || above > (s > 400.0 ? 44.0 : 54.0)) continue;
 
+    // Slight preference for gullies/saddles over exposed hill crests
+    double h_avg = 0.25 * (height_at(s + 5.0, v) + height_at(s - 5.0, v) + height_at(s, v + 5.0) + height_at(s, v - 5.0));
+    double concavity_bonus = std::clamp((h_avg - h) * 0.08, -0.14, 0.16);
     double gallery_mod = fbm(s * 0.013 + 1.9, side * 2.3, 2);
-    double riparian = (0.34 + 0.20 * gallery_mod) * (1.0 - smoothstep_d(2.5, 22.0, above));
-    double ridge_clear = 0.32 * smoothstep_d(24.0, 66.0, above);
-    double grove_score = stand * 0.85 + clump * 0.36 + riparian - ridge_clear;
+    double riparian = (0.38 + 0.20 * gallery_mod) * (1.0 - smoothstep_d(2.5, 22.0, above));
+    double ridge_clear = 0.38 * smoothstep_d(20.0, 46.0, above);
+    double grove_score = stand * 0.85 + clump * 0.36 + riparian + concavity_bonus - ridge_clear;
     double keep = smoothstep_d(0.14, 0.34, grove_score);
     if (r.next() > keep) continue;
 
-    emit_tree(s, v, h, slope, andes, 0.94 + r.next() * 0.32);
-
-    // Coherent grove cluster companions around the stand seed (with understory shrubs/grass at margins)
-    int buddies = quality_high ? (1 + static_cast<int>(r.next() * 2.6)) : (r.next() < 0.7 ? 1 : 0);
-    for (int b = 0; b < buddies; ++b) {
+    // Solitude rule: validate companion spots BEFORE emitting so high-slope trees (>= 28m) NEVER appear alone!
+    int want_buddies = quality_high ? (2 + static_cast<int>(r.next() * 2.0)) : (above > 26.0 ? 2 : 1);
+    struct Cand { double s, v, h, slope, andes; };
+    std::vector<Cand> buddies;
+    buddies.reserve(want_buddies);
+    for (int tries = 0; tries < want_buddies * 3 && static_cast<int>(buddies.size()) < want_buddies; ++tries) {
       double ang = r.next() * TAU_F;
-      double rad = 2.4 + r.next() * 5.8;
+      double rad = 2.6 + r.next() * 5.8;
       double cs = s + std::cos(ang) * rad;
       double cv = v + std::sin(ang) * rad;
       if (cs < s_min || cs >= s_max_band) continue;
       double ch, cslope, csnow, candes;
       if (!can_place_tree(cs, cv, ch, cslope, csnow, candes)) continue;
-      emit_tree(cs, cv, ch, cslope, candes, 0.66 + r.next() * 0.36);
+      buddies.push_back({cs, cv, ch, cslope, candes});
     }
-    if (keep < 0.72 && r.next() < 0.45) {
-      double us = s + (r.next() - 0.5) * 4.5;
-      double uv = v + (r.next() - 0.5) * 4.5;
-      if (us >= s_min && us < s_max_band && !in_zone(us, uv, 2.0)) {
-        double uh = height_at(us, uv);
-        if (uh - water_level(us) > 0.8 && slope_at(us, uv, uh) < 0.65) {
-          float sc = static_cast<float>(0.78 + r.next() * 0.40);
-          place(r.next() < 0.55 ? 6 : 8, us, uv, uh, 0.62 + r.next() * 0.68, {sc, sc, sc});
+    if (above > 26.0 && buddies.size() < 2) continue;
+
+    emit_tree(s, v, h, slope, andes, 0.94 + r.next() * 0.32);
+    for (const auto& b : buddies) {
+      emit_tree(b.s, b.v, b.h, b.slope, b.andes, 0.66 + r.next() * 0.36);
+    }
+    if ((keep < 0.72 || above > 26.0) && r.next() < 0.65) {
+      for (int u = 0; u < (above > 26.0 ? 2 : 1); ++u) {
+        double us = s + (r.next() - 0.5) * 4.8;
+        double uv = v + (r.next() - 0.5) * 4.8;
+        if (us >= s_min && us < s_max_band && !in_zone(us, uv, 2.0)) {
+          double uh = height_at(us, uv);
+          if (uh - water_level(us) > 0.8 && slope_at(us, uv, uh) < 0.65) {
+            float sc = static_cast<float>(0.78 + r.next() * 0.40);
+            place(r.next() < 0.55 ? 6 : 8, us, uv, uh, 0.62 + r.next() * 0.68, {sc, sc, sc});
+          }
         }
       }
     }
@@ -759,6 +836,23 @@ const ScatterDesc& build_scatter(bool quality_high, double s_min, double s_max_b
       double th, tslope, tsnow, tandes;
       if (!can_place_tree(ts, tv, th, tslope, tsnow, tandes)) continue;
       emit_tree(ts, tv, th, tslope, tandes, 0.85 + r.next() * 0.35);
+    }
+  }
+
+  // Lush riverbank sedge, reed & fern clusters softening shorelines across #job-didactate .. #proyectos
+  for (double s = std::max(600.0, s_min); s < std::min(2460.0, s_max_band); s += (7.5 + r.next() * 6.5) / scale) {
+    double side = r.next() < 0.5 ? -1.0 : 1.0;
+    int clump_n = quality_high ? (4 + static_cast<int>(r.next() * 4.0)) : 3;
+    for (int k = 0; k < clump_n; ++k) {
+      double ts = s + (r.next() - 0.5) * 5.2;
+      if (ts < s_min || ts >= s_max_band) continue;
+      double tv = side * (half_width(ts) + 0.55 + r.next() * 3.8);
+      if (in_zone(ts, tv, 2.2) || std::fabs(water_level(ts + 1.0) - water_level(ts)) > 0.25) continue;
+      double th = height_at(ts, tv);
+      if (th - water_level(ts) > 2.4 || slope_at(ts, tv, th) > 0.55) continue;
+      int id = (tv * side < half_width(ts) + 2.1) ? (r.next() < 0.65 ? 9 : 8) : (r.next() < 0.45 ? 6 : 8);
+      float sc = static_cast<float>(0.74 + r.next() * 0.36);
+      place(id, ts, tv, th, 0.55 + r.next() * 0.72, {sc, sc, sc});
     }
   }
 

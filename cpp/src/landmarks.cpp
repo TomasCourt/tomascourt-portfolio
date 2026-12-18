@@ -20,6 +20,50 @@ float rng_range(uint32_t& s, float a, float b) {
   return a + (b - a) * rng_next(s);
 }
 
+/// Crisp dark-cedar gable bargeboards (fascia trim) + collar tie breaking flat box silhouettes.
+void add_bargeboards(MeshBuilder& mb, float cx, float cy, float cz, float len, float wid, float roof_h, float ox, float oy, uint32_t hex = 0x3b281bu) {
+  float half_x = len * 0.5f + ox - 0.03f;
+  float half_y = wid * 0.5f + oy;
+  float ang = std::atan2(roof_h, half_y);
+  float slen = std::hypot(half_y, roof_h) + 0.16f;
+  float drop = std::tan(ang) * oy;
+  float mid_z = cz + (roof_h - drop) * 0.5f + 0.02f;
+  for (float sx : {-1.0f, 1.0f}) {
+    for (float sy : {-1.0f, 1.0f}) {
+      mb.add_box(cx + sx * half_x, cy + sy * half_y * 0.5f, mid_z, 0.09f, slen, 0.22f, hex, {-sy * ang, 0.0f, 0.0f});
+    }
+    // Horizontal gable collar tie beam
+    mb.add_box(cx + sx * (len * 0.5f + 0.06f), cy, cz + roof_h * 0.34f, 0.10f, wid * 0.72f, 0.11f, hex);
+  }
+}
+
+/// Wooden louvered shutters flanking front/side windows for Chilean lakeside charm.
+void add_window_shutters(MeshBuilder& mb, float bx, float by, float bz, float w, float h, uint32_t hex = 0x36484au) {
+  float sw = std::max(0.24f, w * 0.32f);
+  for (float sx : {-1.0f, 1.0f}) {
+    mb.add_box(bx + sx * (w * 0.5f + sw * 0.5f + 0.05f), by + 0.055f, bz, sw, 0.05f, h + 0.04f, hex);
+  }
+}
+
+/// Wooden sawhorse pair + cross-stacked cedar lumber pile for construction yard storytelling.
+void add_sawhorse(MeshBuilder& mb, float cx, float cy, float cz, float yaw = 0.0f) {
+  mb.add_box(cx, cy, cz + 0.68f, 1.15f, 0.12f, 0.11f, 0x7d5532u, {0.0f, 0.0f, yaw});
+  for (float lx : {-0.44f, 0.44f}) {
+    float dx = lx * std::cos(yaw), dy = lx * std::sin(yaw);
+    for (float sy : {-1.0f, 1.0f}) {
+      mb.add_box(cx + dx, cy + dy + sy * 0.18f, cz + 0.34f, 0.07f, 0.07f, 0.74f, 0x5c3e26u, {sy * 0.28f, 0.0f, yaw});
+    }
+  }
+}
+
+/// Timber courtyard planter box filled with lush emerald foliage.
+void add_planter(MeshBuilder& mb, float cx, float cy, float cz, float sx, float sy) {
+  mb.add_box(cx, cy, cz + 0.24f, sx, sy, 0.44f, 0x583c26u);
+  mb.add_box(cx, cy, cz + 0.47f, sx + 0.06f, sy + 0.06f, 0.06f, 0x3f2a1au);
+  mb.add_box(cx, cy, cz + 0.52f, sx - 0.12f, sy - 0.12f, 0.16f, 0x2e4d29u);
+  mb.add_box(cx - sx * 0.18f, cy, cz + 0.62f, sx * 0.36f, sy * 0.58f, 0.18f, 0x3a6131u);
+}
+
 // ---------------------------------------------------------------------------
 // 3 Parametric Chilean Vernacular Houses (seed & ground_slope aware)
 
@@ -54,6 +98,7 @@ void build_house_valley(MeshBuilder& mb, uint32_t seed, float slope) {
     }
   }
   mb.add_gable_roof(0, 0, 0.48f + h, w, d, roof_h, roof_hex, 0xd8cbb4u, 0.60f, 0.66f, 0x3b2a1cu);
+  add_bargeboards(mb, 0, 0, 0.48f + h, w, d, roof_h, 0.60f, 0.66f, 0x3b281bu);
   // Exposed eave rafter tails under front and back overhangs
   for (int rx = -2; rx <= 2; ++rx) {
     float ex = static_cast<float>(rx) * (w * 0.22f);
@@ -86,6 +131,7 @@ void build_house_valley(MeshBuilder& mb, uint32_t seed, float slope) {
   float win_x = -door_x;
   mb.add_door(door_x, d * 0.5f, 0.48f, 0.92f, 1.85f, 1.0f);
   mb.add_recessed_window(win_x, d * 0.5f, 1.75f, 0.95f, 0.95f, MeshBuilder::FaceAxis::PosY);
+  add_window_shutters(mb, win_x, d * 0.5f, 1.75f, 0.95f, 0.95f, (seed % 2 == 0) ? 0x344649u : 0x57382au);
   mb.add_recessed_window(0.0f, -d * 0.5f, 1.75f, 1.05f, 0.90f, MeshBuilder::FaceAxis::NegY);
   mb.add_recessed_window(w * 0.5f, 0.0f, 1.75f, 0.85f, 0.85f, MeshBuilder::FaceAxis::PosX);
   mb.add_recessed_window(-w * 0.5f, 0.0f, 1.75f, 0.80f, 0.80f, MeshBuilder::FaceAxis::NegX);
@@ -125,6 +171,7 @@ void build_house_cabin(MeshBuilder& mb, uint32_t seed, float slope) {
     }
   }
   mb.add_gable_roof(0, 0, 0.40f + h, w, d, roof_h, shingle, 0x7d5634u, 0.56f, 0.62f, 0x38271au);
+  add_bargeboards(mb, 0, 0, 0.40f + h, w, d, roof_h, 0.56f, 0.62f, 0x342317u);
   for (int rx = -2; rx <= 2; ++rx) {
     float ex = static_cast<float>(rx) * (w * 0.22f);
     mb.add_box(ex, d * 0.5f + 0.32f, 0.40f + h - 0.05f, 0.10f, 0.70f, 0.10f, 0x422d1eu, {-0.52f, 0, 0});
@@ -182,6 +229,7 @@ void build_house_cottage(MeshBuilder& mb, uint32_t seed, float slope) {
   mb.add_box(0, 0, 0.44f + 3.25f, w - 0.10f, d - 0.10f, 1.30f, 0x895f3au);
   uint32_t roof_hex = (seed % 2 == 0) ? 0x693c2du : 0x353d45u;
   mb.add_gable_roof(0, 0, 0.44f + 3.90f, w - 0.10f, d - 0.10f, 1.65f, roof_hex, 0x7b5535u, 0.56f, 0.60f, 0x38271au);
+  add_bargeboards(mb, 0, 0, 0.44f + 3.90f, w - 0.10f, d - 0.10f, 1.65f, 0.56f, 0.60f, 0x38271au);
   for (int rx = -2; rx <= 2; ++rx) {
     float ex = static_cast<float>(rx) * (w * 0.21f);
     mb.add_box(ex, d * 0.5f + 0.30f, 0.44f + 3.85f, 0.10f, 0.66f, 0.10f, 0x452e1eu, {-0.48f, 0, 0});
@@ -201,6 +249,7 @@ void build_house_cottage(MeshBuilder& mb, uint32_t seed, float slope) {
   float dx = (seed % 2 == 0) ? -0.95f : 0.95f;
   mb.add_door(dx, d * 0.5f, 0.44f, 0.88f, 1.82f, 1.0f);
   mb.add_recessed_window(-dx, d * 0.5f, 1.65f, 0.92f, 0.90f, MeshBuilder::FaceAxis::PosY);
+  add_window_shutters(mb, -dx, d * 0.5f, 1.65f, 0.92f, 0.90f, 0x344649u);
   mb.add_recessed_window(0.0f, d * 0.5f - 0.05f, 0.44f + 3.28f, 0.88f, 0.78f, MeshBuilder::FaceAxis::PosY);
   mb.add_recessed_window(w * 0.5f, 0.0f, 1.65f, 0.82f, 0.82f, MeshBuilder::FaceAxis::PosX);
   mb.add_recessed_window(-w * 0.5f, 0.0f, 1.65f, 0.82f, 0.82f, MeshBuilder::FaceAxis::NegX);
@@ -265,6 +314,7 @@ void build_station_tecton(MeshBuilder& mb) {
     }
   }
   mb.add_gable_roof(-2.4f, -0.2f, 0.44f + 2.7f, 5.4f, 4.0f, 1.20f, 0x6d3d2eu, 0xd9cebau, 0.56f, 0.58f, 0x3b2a1cu);
+  add_bargeboards(mb, -2.4f, -0.2f, 0.44f + 2.7f, 5.4f, 4.0f, 1.20f, 0.56f, 0.58f, 0x382518u);
   for (int rx = -2; rx <= 2; ++rx) {
     float ex = -2.4f + static_cast<float>(rx) * 1.12f;
     mb.add_box(ex, 2.08f, 0.44f + 2.65f, 0.10f, 0.64f, 0.10f, 0x422d1eu, {-0.40f, 0, 0});
@@ -297,6 +347,13 @@ void build_station_tecton(MeshBuilder& mb) {
   mb.add_box(4.35f, 0.82f, 3.35f, 1.95f, 0.09f, 0.09f, 0x6c4628u, {0, -0.72f, 0});
   mb.add_box(1.1f, 2.15f, 0.42f, 1.45f, 0.72f, 0.42f, 0x94683eu);
   mb.add_box(1.1f, 2.15f, 0.78f, 1.25f, 0.56f, 0.32f, 0x7d5532u);
+  // Sawhorses, cross-stacked cedar lumber, tool crates & scaffolding handrail
+  add_sawhorse(mb, -0.55f, 2.65f, 0.0f, 0.12f);
+  add_sawhorse(mb, 0.85f, 2.85f, 0.0f, -0.10f);
+  mb.add_box(0.15f, 2.75f, 0.78f, 2.45f, 0.44f, 0.10f, 0x9c7044u, {0, 0, 0.04f});
+  mb.add_box(3.4f, 0.86f, 3.25f, 4.10f, 0.08f, 0.08f, 0x855834u);
+  mb.add_box(-0.75f, 1.95f, 0.30f, 0.62f, 0.48f, 0.46f, 0x6e4a2cu);
+  mb.add_box(2.55f, 2.20f, 0.28f, 0.54f, 0.54f, 0.42f, 0x5c3e26u);
 
   // Open-lattice tower crane in weathered industrial ochre-steel
   float tx = 4.2f, ty = 1.6f;
@@ -368,6 +425,7 @@ void build_station_didactate(MeshBuilder& mb) {
     }
   }
   mb.add_gable_roof(1.1f, 0, 0.48f + 3.3f, 6.2f, 4.6f, 1.65f, 0x6a3c2du, 0xd8cbb4u, 0.58f, 0.64f, 0x38271au);
+  add_bargeboards(mb, 1.1f, 0, 0.48f + 3.3f, 6.2f, 4.6f, 1.65f, 0.58f, 0.64f, 0x382518u);
   for (int rx = -2; rx <= 2; ++rx) {
     float ex = 1.1f + static_cast<float>(rx) * 1.35f;
     mb.add_box(ex, 2.58f, 0.48f + 3.22f, 0.11f, 0.70f, 0.11f, 0x46301fu, {-0.46f, 0, 0});
@@ -384,8 +442,16 @@ void build_station_didactate(MeshBuilder& mb) {
     mb.add_box(px + (px < 1.0f ? 0.17f : -0.17f), 3.54f, 2.36f, 0.34f, 0.09f, 0.09f, 0x3b2718u, {0, px < 1.0f ? -0.78f : 0.78f, 0});
   }
   mb.add_recessed_window(2.4f, 2.3f, 2.25f, 1.4f, 1.05f, MeshBuilder::FaceAxis::PosY, 0x463222u);
+  add_window_shutters(mb, 2.4f, 2.3f, 2.25f, 1.4f, 1.05f, 0x344649u);
   mb.add_recessed_window(4.2f, 0.0f, 2.25f, 1.0f, 1.0f, MeshBuilder::FaceAxis::PosX, 0x463222u);
   mb.add_door(0.0f, 2.3f, 0.48f, 1.15f, 2.0f, 1.0f, 0x4d3421u, 0x382517u);
+  // Courtyard flower planters, entryway lantern bracket & terrace bollards
+  add_planter(mb, 2.35f, 3.32f, 0.36f, 1.15f, 0.52f);
+  add_planter(mb, -1.65f, 3.32f, 0.36f, 0.92f, 0.52f);
+  mb.add_box(0.84f, 2.48f, 2.15f, 0.08f, 0.28f, 0.08f, 0x262b30u);
+  mb.add_box(0.84f, 2.60f, 2.00f, 0.18f, 0.18f, 0.24f, 0xe8b264u);
+  mb.add_cyl(-2.1f, 3.65f, 0.52f, 0.11f, 0.13f, 0.72f, 7, 0x4a3322u);
+  mb.add_cyl(3.8f, 3.65f, 0.52f, 0.11f, 0.13f, 0.72f, 7, 0x4a3322u);
 
   // Clock tower with heavy timber pilasters & weathered charcoal slate / oxidized copper cupola
   float tx = -3.1f;
@@ -620,6 +686,7 @@ void build_lighthouse_keeper(MeshBuilder& mb, float slope) {
     }
   }
   mb.add_gable_roof(0, 0, 0.48f + h, w, d, 1.75f, 0x333a42u, 0xd8d0c2u, 0.56f, 0.60f, 0x35261au);
+  add_bargeboards(mb, 0, 0, 0.48f + h, w, d, 1.75f, 0.56f, 0.60f, 0x35261au);
   for (int rx = -2; rx <= 2; ++rx) {
     float ex = static_cast<float>(rx) * (w * 0.22f);
     mb.add_box(ex, d * 0.5f + 0.32f, 0.48f + h - 0.05f, 0.10f, 0.68f, 0.10f, 0x46301fu, {-0.48f, 0, 0});

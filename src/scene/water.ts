@@ -104,17 +104,27 @@ const fragment = /* glsl */ `
 
     vec2 p = vWorld.xz;
     vec2 off = vFlow.xy * uTime * vFlow.z;
-    vec2 drift = vec2(uTime * 0.07, uTime * 0.045);
-    // 3-octave non-repeating flow normals (prime frequencies + rotated frames)
-    vec4 a = texture2D(uRipples, (p - off) * 0.041);
-    vec4 b = texture2D(uRipples, (mat2(0.766, -0.643, 0.643, 0.766) * (p - off * 0.68) + drift) * 0.097);
-    vec4 swell = texture2D(uRipples, (mat2(0.927, 0.375, -0.375, 0.927) * (p - off * 0.24) + drift * 2.7) * 0.0173);
-    vec2 g = (a.xy - 0.5) * 0.22 + (b.xy - 0.5) * 0.14 + (swell.xy - 0.5) * 0.26;
+    vec2 drift = vec2(uTime * 0.065, uTime * 0.042);
+
+    // Calm pools stay silky/glassy; rapids carry energetic riffles
+    float calmToRapid = clamp((vFlow.z - 0.65) / 2.8, 0.0, 1.0);
+    float ampScale = vSea < 0.5 ? mix(0.56, 1.24, calmToRapid) : 0.85;
+
+    // Asymmetric rotated world-space frames (never aligned to v=0 centerline; zero bend shear/herringbone!)
+    mat2 rA = mat2(0.956, -0.292, 0.292, 0.956);   //  17 deg
+    mat2 rB = mat2(0.454, -0.891, 0.891, 0.454);   //  63 deg
+    mat2 rC = mat2(0.857,  0.515, -0.515, 0.857);  // -31 deg
+    vec4 swell = texture2D(uRipples, rC * (p - off * 0.16) * 0.022 + drift * 1.15);
+    vec2 warp = (swell.zw - 0.5) * 3.6;
+    vec4 a = texture2D(uRipples, rA * (p + warp - off * 0.42) * vec2(0.052, 0.039) + vec2(drift.x * 0.35, -uTime * 0.016));
+    vec4 b = texture2D(uRipples, rB * (p - warp * 0.65 - off * 0.28) * vec2(0.118, 0.146) + drift * 0.58);
+    vec2 g = ((a.xy - 0.5) * 0.16 + (b.xy - 0.5) * 0.22 + (swell.xy - 0.5) * 0.09) * ampScale;
+
     vec3 baseN = normalize(vSurfN);
     vec3 N = normalize(baseN + vec3(-g.x, 0.0, -g.y));
     vec3 V = toCam / max(dist, 0.001);
-    // Gradually soften high-frequency ripples with distance while preserving gentle canyon shimmer
-    N = normalize(mix(N, baseN, smoothstep(105.0, 560.0, dist) * 0.70));
+    // Soften high-frequency ripples gently with distance while preserving crisp glancing shimmer
+    N = normalize(mix(N, baseN, smoothstep(115.0, 620.0, dist) * 0.68));
 
     // Crisp Schlick Fresnel (water F0 = 0.02)
     float NoV = clamp(dot(N, V), 0.0, 1.0);
@@ -122,11 +132,22 @@ const fragment = /* glsl */ `
     float oneMinusNV2 = oneMinusNV * oneMinusNV;
     float fres = 0.02 + 0.96 * (oneMinusNV2 * oneMinusNV2 * oneMinusNV);
     vec3 R = reflect(-V, N);
-    vec3 sky = mix(uHorizon, uZenith, smoothstep(0.0, 0.55, R.y));
-    // Narrow upper canyon walls shadow low-horizon reflections into rich alpine slate
+
+    // Analytic sky / horizon / shadowed-bank reflection fallback (looks rich even when mirror RT fades or on mobile)
+    float ry = clamp(R.y, 0.0, 1.0);
+    vec3 sky = mix(uHorizon, uZenith, smoothstep(0.0, 0.52, ry));
+    sky += uHorizon * pow(1.0 - ry, 4.5) * 0.36 * (0.45 + 0.55 * (1.0 - vCanyon));
+    if (uLightI > 0.02) {
+      float rSun = max(dot(R, uLightDir), 0.0);
+      sky += uLightColor * pow(rSun, 10.0) * 0.24 * min(uLightI, 1.0) * smoothstep(0.35, 0.72, uAmbient);
+    }
+    // Narrow upper canyon walls & near shorelines shade low-angle reflections
+    float bankOcc = smoothstep(0.45, 0.95, vEdge) * (1.0 - smoothstep(0.02, 0.16, ry)) * (1.0 - vSea);
+    vec3 shadowBank = uDeep * (uAmbient * 0.85 + 0.12);
+    sky = mix(sky, shadowBank, bankOcc * 0.38);
     if (vCanyon > 0.005) {
-      vec3 canyonSky = mix(uDeep * (uAmbient * 0.95 + 0.14), uZenith * 0.76, smoothstep(0.05, 0.62, R.y));
-      sky = mix(sky, canyonSky, vCanyon * 0.48 * (1.0 - smoothstep(0.22, 0.72, R.y)));
+      vec3 canyonSky = mix(uDeep * (uAmbient * 0.95 + 0.14), uZenith * 0.76, smoothstep(0.05, 0.62, ry));
+      sky = mix(sky, canyonSky, vCanyon * 0.48 * (1.0 - smoothstep(0.22, 0.72, ry)));
     }
 
     // Patagonian glacial-teal / slate-navy Beer-Lambert depth absorption
@@ -138,25 +159,31 @@ const fragment = /* glsl */ `
     vec3 bedTint = vec3(0.12, 0.11, 0.09) * (uAmbient * 0.85 + 0.10);
     vec3 base = mix(deepWater, shallowWater, clamp(transmit.g, 0.0, 1.0));
     base = mix(base, bedTint, clamp(transmit.r * 0.62, 0.0, 0.62) * shallows * (1.0 - vSea));
+    // Subtle sunlit mineral shimmer in river shallows (fine wavelet sparkle, zero repeating cyan caustics)
+    if (shallows > 0.02 && uLightI > 0.05 && vSea < 0.5) {
+      float twinkle = pow(clamp(a.w * b.w * 2.2, 0.0, 1.0), 3.0);
+      base += mix(uShallow, uLightColor, 0.35) * twinkle * shallows * min(uLightI, 1.0) * 0.24 * smoothstep(0.38, 0.75, uAmbient);
+    }
     vec3 col = mix(base, sky, fres);
 
-    // Stronger planar reflections for nearby banks, trees, and villages
-    if (uReflect > 0.0 && dist < 165.0) {
+    // Stronger planar reflections with crisp ripple distortion for nearby banks, trees, villages, and lanterns
+    if (uReflect > 0.0 && dist < 210.0) {
       vec4 mirror = uMirrorVP * vec4(vWorld, 1.0);
-      vec2 st = 0.5 + 0.5 * mirror.xy / max(mirror.w, 0.01) + g * 0.078;
+      vec2 st = 0.5 + 0.5 * mirror.xy / max(mirror.w, 0.01) + g * 0.11;
       if (mirror.w > 0.0 && all(greaterThan(st, vec2(0))) && all(lessThan(st, vec2(1)))) {
         vec4 reflected = texture2D(uMirror, st);
-        col = mix(col, reflected.rgb, reflected.a * uReflect * (0.36 + 0.62 * fres) * (1.0 - smoothstep(75.0, 165.0, dist)));
+        col = mix(col, reflected.rgb, reflected.a * uReflect * (0.42 + 0.56 * fres) * (1.0 - smoothstep(95.0, 210.0, dist)));
       }
     }
-    // Sharp GGX sun glints (tamed in upper canyon dawn so cascades shimmer cleanly)
+    // Sharp GGX sun/moon glints (roughness floor >= 0.075, night moonlight clamped <= 1.35 to eliminate tin-foil patch)
     if (uLightI > 0.01) {
       vec3 H = normalize(uLightDir + V);
       float NoH = max(dot(N, H), 0.0);
       float NoL = max(dot(N, uLightDir), 0.0);
-      if (NoH > 0.65 && NoL > 0.0) {
+      if (NoH > 0.62 && NoL > 0.0) {
         float lowAngle = smoothstep(0.04, 0.36, uLightDir.y);
-        float rough = mix(0.095, 0.048, lowAngle) + 0.06 * vFoam + 0.035 * vCanyon * (1.0 - lowAngle);
+        float nightEase = smoothstep(0.38, 0.72, uAmbient);
+        float rough = max(0.075, mix(0.115, 0.075, lowAngle)) + 0.065 * vFoam + 0.035 * vCanyon * (1.0 - lowAngle);
         float a2 = rough * rough;
         float denom = NoH * NoH * (a2 - 1.0) + 1.0;
         float D = a2 / (3.14159 * denom * denom);
@@ -164,9 +191,11 @@ const fragment = /* glsl */ `
         float omvh = 1.0 - voH;
         float omvh2 = omvh * omvh;
         float Fh = 0.02 + 0.98 * (omvh2 * omvh2 * omvh);
-        float glintGain = mix(0.28, 0.85, lowAngle) * (1.0 - 0.58 * vCanyon * (1.0 - lowAngle)) * (1.0 - 0.72 * vFoam);
-        float glint = min(D * Fh * NoL * glintGain, 3.2);
-        col += uLightColor * uLightI * glint;
+        float glintGain = mix(0.28, 0.80, lowAngle) * (1.0 - 0.58 * vCanyon * (1.0 - lowAngle)) * (1.0 - 0.72 * vFoam);
+        glintGain *= mix(0.36, 1.0, nightEase);
+        float maxGlint = mix(1.35, 2.4, nightEase);
+        vec3 glintCol = uLightColor * uLightI * min(D * Fh * NoL * glintGain, maxGlint);
+        col += min(glintCol, vec3(maxGlint));
       }
     }
 
@@ -191,12 +220,13 @@ const fragment = /* glsl */ `
 
     float n = a.z * 0.48 + b.w * 0.52;
 
-    // Soft lacy shoreline foam + feathered cascade/plunge-pool whitewater
+    // Delicate lacy shoreline foam + feathered cascade/plunge-pool whitewater
     float edgeFoam = 0.0;
     if (vEdge > 0.62) {
-      float flowFoamScale = mix(0.24, 0.62, clamp((vFlow.z - 0.6) / 3.0, 0.0, 1.0));
-      float shoreMask = smoothstep(0.84, 0.98, vEdge + (n - 0.5) * 0.24) * (1.0 - smoothstep(1.06, 1.18, vEdge));
-      edgeFoam = shoreMask * smoothstep(0.32, 0.78, n + 0.18 * b.w) * flowFoamScale;
+      float flowFoamScale = mix(0.28, 0.66, calmToRapid);
+      float shoreMask = smoothstep(0.84, 0.985, vEdge + (n - 0.5) * 0.22) * (1.0 - smoothstep(1.06, 1.18, vEdge));
+      float lace = smoothstep(0.32, 0.72, a.z * 0.55 + b.w * 0.45) * (0.55 + 0.45 * smoothstep(0.40, 0.80, b.z));
+      edgeFoam = shoreMask * lace * flowFoamScale;
     }
     float fallFoam = vFoam > 0.005 ? vFoam * smoothstep(0.18, 0.74, n * 0.85 + b.w * 0.25 + vFoam * 0.32) : 0.0;
 
@@ -225,21 +255,25 @@ const fragment = /* glsl */ `
     float depth = (1.0-smoothstep(0.18, 0.96, vEdge))*(1.0-fres);
     col *= 1.0 - depth * 0.16;
 
-    float springFoam = (vHead > 0.005 && vHead < 0.995)
-      ? (1.0 - vSea) * smoothstep(0.0, 0.35, vHead) * (1.0 - smoothstep(0.45, 1.0, vHead)) * smoothstep(0.24, 0.76, n) * 0.45
-      : 0.0;
+    // Soft aerated whitewater foam filling the #top spring inlet (s = -16..-2) cleanly
+    float springFoam = 0.0;
+    if (vSea < 0.5 && vHead > 0.005 && vHead < 0.99) {
+      float springMask = smoothstep(0.0, 0.16, vHead) * (1.0 - smoothstep(0.32, 0.95, vHead));
+      springFoam = springMask * (0.42 + 0.58 * smoothstep(0.20, 0.74, a.z * 0.55 + b.w * 0.45)) * 0.78;
+    }
     float foam = clamp(max(edgeFoam, max(fallFoam, springFoam)) + wake * 0.48 * n + breaker * (0.45 + 0.55 * n), 0.0, 1.0);
     if (foam > 0.002) {
       vec3 foamCol = mix(vec3(0.88, 0.93, 0.96) * (uAmbient * 0.82 + 0.10), uLightColor * 0.92, 0.16 * clamp(uLightI, 0.0, 1.0));
-      col = mix(col, foamCol, foam * 0.84);
+      foamCol = mix(foamCol, mix(uShallow * 1.35, foamCol, 0.65), clamp(springFoam, 0.0, 1.0));
+      col = mix(col, foamCol, foam * 0.86);
     }
 
     // Smooth shoreline & spring-head alpha blending so meltwater dissolves seamlessly into the pool
     float alpha = 1.0;
     if (vSea < 0.5) {
-      float headFade = smoothstep(0.0, 0.42, vHead + (n - 0.5) * 0.16);
+      float headFade = smoothstep(0.0, 0.18, vHead + (n - 0.5) * 0.12);
       float shoreAlpha = 1.0 - smoothstep(0.70, 1.14, vEdge + (n - 0.5) * 0.12);
-      alpha = clamp(max(shoreAlpha, max(edgeFoam * 0.75, max(fallFoam * 0.92, springFoam * 0.85))), 0.0, 1.0) * headFade;
+      alpha = clamp(max(shoreAlpha, max(edgeFoam * 0.75, max(fallFoam * 0.92, springFoam * 0.92))), 0.0, 1.0) * headFade;
     }
 
     float fogDist = max(0.0, dist - uFogNear * 0.45);
@@ -259,27 +293,53 @@ const fragment = /* glsl */ `
   }
 `;
 
-// Periodic slopes and two independent foam channels. Generated once, with
-// trilinear filtering to keep distant ripples stable during motion.
+// 256x256 tileable multi-octave capillary/wavelet normal + lacy foam texture (12 non-harmonic wave vectors).
+// Analytical partial derivatives ensure curl-free wavelet slopes with zero periodic sine-blob look.
 function ripples() {
-  const n = 128, data = new Uint8Array(n * n * 4);
-  const byte = (v: number) => Math.round(255 * clamp(0.5 + v * 0.19, 0, 1));
-  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-    const u = x * Math.PI * 2 / n, v = y * Math.PI * 2 / n;
-    const k = 4 * (y * n + x);
-    const a = Math.sin(3*u + 7*v + 1.7*Math.sin(5*u - v));
-    const b = Math.cos(7*u - 5*v + 2*Math.sin(4*v + u));
-    const c = Math.sin(11*v + 2*u + 1.8*b);
-    const d = Math.cos(15*u - 9*v + 2*a);
-    data[k] = byte(b + 0.5*a + 0.45*d);
-    data[k+1] = byte(a + 0.7*c - 0.55*b);
-    data[k+2] = byte(a + b + d);
-    data[k+3] = byte(c + d - b);
+  const n = 256, data = new Uint8Array(n * n * 4);
+  const waves: ReadonlyArray<readonly [number, number, number, number]> = [
+    [1, 2, 0.24, 0.3],
+    [-2, 3, 0.19, 1.7],
+    [4, -3, 0.16, 2.9],
+    [-5, -2, 0.14, 0.8],
+    [3, 7, 0.12, 4.1],
+    [-7, 5, 0.10, 1.1],
+    [9, -6, 0.085, 5.2],
+    [-11, -8, 0.072, 2.4],
+    [13, 11, 0.056, 3.6],
+    [-17, 13, 0.044, 0.5],
+    [19, -15, 0.036, 4.8],
+    [-23, -17, 0.028, 1.9],
+  ];
+  const byte = (v: number) => Math.round(255 * clamp(v, 0, 1));
+  const twoPi = Math.PI * 2;
+  for (let y = 0; y < n; y++) {
+    const v = (y * twoPi) / n;
+    for (let x = 0; x < n; x++) {
+      const u = (x * twoPi) / n;
+      let dx = 0, dy = 0, crest = 0, cap = 0;
+      for (let i = 0; i < waves.length; i++) {
+        const [kx, ky, amp, ph] = waves[i];
+        const theta = kx * u + ky * v + ph;
+        const c = Math.cos(theta);
+        const s = Math.sin(theta);
+        dx += amp * kx * c;
+        dy += amp * ky * c;
+        if (i >= 4 && i < 9) crest += s * (0.28 + 0.08 * (i - 4));
+        if (i >= 6) cap += s * 0.32 + c * 0.16;
+      }
+      const k = 4 * (y * n + x);
+      data[k] = byte(0.5 + dx * 0.125);
+      data[k + 1] = byte(0.5 + dy * 0.125);
+      data[k + 2] = byte(0.5 + crest * 0.38);
+      data[k + 3] = byte(0.5 + cap * 0.36);
+    }
   }
   const tex = new DataTexture(data, n, n);
   tex.wrapS = tex.wrapT = RepeatWrapping;
   tex.magFilter = LinearFilter;
   tex.minFilter = LinearMipmapLinearFilter;
+  tex.anisotropy = 4;
   tex.generateMipmaps = tex.needsUpdate = true;
   return tex;
 }
@@ -337,7 +397,7 @@ const WATER_END = 3000;
 
 export function buildRiver(material: ShaderMaterial, quality: Quality): Mesh {
   const stepS = quality === "low" ? 3.5 : 2.2;
-  const across = 12;
+  const across = 18;
   const rows = Math.ceil((WATER_END - WATER_START) / stepS) + 1;
   const verts = rows * (across + 1);
   const pos = new Float32Array(verts * 3);
@@ -353,7 +413,9 @@ export function buildRiver(material: ShaderMaterial, quality: Quality): Mesh {
     const f = frameAt(s);
     const W = waterLevel(s);
     const R = halfWidth(s);
-    const bankPad = 2.60 * smoothstep(-16, -4, s) + 0.4 * smoothstep(-16, -12, s);
+    // Rounded plunge-basin nose at #top spring source (s = -16..-4)
+    const noseT = clamp((s - WATER_START) / 12, 0, 1);
+    const bankPad = 2.60 * Math.sin(noseT * Math.PI * 0.5) + 0.35 * smoothstep(-16, -12, s);
     const half = R + bankPad;
     const slope = Math.abs(waterLevel(s + 3) - waterLevel(s - 3)) / 6;
     const ds = (waterLevel(s - 2) - waterLevel(s + 2)) / 4;
@@ -372,7 +434,7 @@ export function buildRiver(material: ShaderMaterial, quality: Quality): Mesh {
     }
     const white = Math.max(smoothstep(0.12, 0.52, slope), plume * 0.88);
     const canyonW = 1 - smoothstep(150, 260, s);
-    const headW = smoothstep(-16, -5, s);
+    const headW = smoothstep(-16, 4, s);
     for (let c = 0; c <= across; c++) {
       const v = -half + (2 * half * c) / across;
       const i = r * (across + 1) + c;
@@ -386,7 +448,7 @@ export function buildRiver(material: ShaderMaterial, quality: Quality): Mesh {
       flow[i * 3 + 1] = f.tz;
       flow[i * 3 + 2] = speed * (1 - smoothstep(2780, 2920, s));
       const edgeVal = Math.abs(v) / Math.max(R, 1.4);
-      edge[i] = Math.max(edgeVal, (1 - smoothstep(-16, -9, s)) * 1.05);
+      edge[i] = Math.max(edgeVal, (1 - smoothstep(-16, -12, s)) * 0.96);
       foam[i] = white;
       canyon[i] = canyonW;
       head[i] = headW;

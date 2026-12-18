@@ -70,13 +70,14 @@ const FilmicGradeShader = {
       vec4 texel = texture2D(tDiffuse, vUv);
       vec3 col = max(texel.rgb, vec3(0.0));
       float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(luma), col, 1.07);
-      col *= mix(vec3(0.97, 0.99, 1.03), vec3(1.03, 1.005, 0.97), smoothstep(0.06, 0.82, luma));
-      col *= mix(0.96, 1.04, smoothstep(0.04, 0.68, luma));
+      float sLuma = pow(max(luma, 0.0001), 1.0 / 2.2);
+      col = max(mix(vec3(luma), col, 1.06), vec3(0.0));
+      col *= mix(vec3(0.95, 0.99, 1.05), vec3(1.04, 1.01, 0.96), smoothstep(0.18, 0.82, sLuma));
+      col *= mix(0.97, 1.05, smoothstep(0.12, 0.72, sLuma));
       vec2 d = vUv - 0.5;
-      col *= 1.0 - dot(d, d) * 0.22;
+      col *= 1.0 - dot(d, d) * 0.20;
       float n = fract(sin(dot(gl_FragCoord.xy + fract(uTime * 13.7) * 137.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-      col += n * 0.015 * sqrt(clamp(luma, 0.01, 1.0));
+      col += n * 0.008 * max(luma, 0.02);
       gl_FragColor = vec4(max(col, vec3(0.0)), texel.a);
     }
   `,
@@ -96,7 +97,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const floor = mobile ? 0 : 1;
   let tier = mobile ? 1 : window.devicePixelRatio > 1.5 ? 3 : 2;
   try {
-    const saved = sessionStorage.getItem("river-quality-v2");
+    const saved = sessionStorage.getItem("river-quality-v3");
     if (saved && /^[0-3]$/.test(saved)) tier = Math.max(floor, Math.min(tier, Number(saved)));
   } catch { /* storage may be blocked */ }
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -104,7 +105,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
 
   const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "default" });
   const limit = (inMotion: boolean) => {
-    const pixels = [520000, 1150000, 2100000, 3400000][tier] * (inMotion ? 0.72 : 1);
+    const pixels = [680000, 1450000, 2600000, 4200000][tier] * (inMotion ? 0.88 : 1);
     return Math.min(window.devicePixelRatio || 1, [1, 1.25, 1.5, 2][tier],
       Math.sqrt(pixels / Math.max(1, innerWidth * innerHeight)));
   };
@@ -168,6 +169,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
         const mesh = new Mesh(g, terrainMaterial);
         mesh.matrixAutoUpdate = false;
         mesh.receiveShadow = true;
+        mesh.layers.enable(1);
         mesh.userData.s = s;
         queue.splice(index, 1);
         ground.add(mesh);
@@ -269,6 +271,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const particles = new Particles(quality);
   scene.add(particles.group);
   const sky = createSky();
+  sky.layers.enable(1);
   scene.add(sky);
 
   const key = new DirectionalLight(0xffffff, 2);
@@ -279,11 +282,11 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   renderer.shadowMap.type = PCFSoftShadowMap;
   renderer.shadowMap.autoUpdate = false;
   key.shadow.mapSize.setScalar(tier >= 2 ? 2048 : 1024);
-  Object.assign(key.shadow.camera, { left: -85, right: 85, top: 85, bottom: -85, near: 1, far: 850 });
+  Object.assign(key.shadow.camera, { left: -62, right: 62, top: 62, bottom: -62, near: 1, far: 850 });
   key.shadow.camera.updateProjectionMatrix();
-  key.shadow.normalBias = 0.14;
-  key.shadow.bias = -0.0003;
-  key.shadow.intensity = 0.72;
+  key.shadow.normalBias = 0.08;
+  key.shadow.bias = -0.00025;
+  key.shadow.intensity = 0.86;
   let shadowTime = -Infinity;
   let shadowS = -Infinity;
   const hemi = new HemisphereLight(0xffffff, 0x444444, 1);
@@ -301,7 +304,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType });
     composer = new EffectComposer(renderer, target);
     composer.addPass(new RenderPass(scene, camera));
-    bloom = new UnrealBloomPass(new Vector2(window.innerWidth, window.innerHeight), 0.26, 0.55, 0.86);
+    bloom = new UnrealBloomPass(new Vector2(window.innerWidth, window.innerHeight), 0.22, 0.55, 0.92);
     composer.addPass(bloom);
     gradePass = new ShaderPass(FilmicGradeShader);
     composer.addPass(gradePass);
@@ -525,17 +528,19 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     fog.near = atmo.fogNear;
     fog.far = atmo.fogFar;
     waterRange(river,rig.s,fog.far);
-    renderer.toneMappingExposure = Math.max(1.02, Math.min(1.10, atmo.exposure * 1.05));
+    renderer.toneMappingExposure = Math.max(1.02, Math.min(1.20, atmo.exposure * 1.02));
     key.color.copy(atmo.lightColor);
     key.intensity = atmo.lightI;
     const sun = !mobile && tier >= 1 && atmo.night < 0.42;
     const switched = key.castShadow !== sun;
     key.castShadow = sun;
-    if (sun && (switched || force || now - shadowTime > 85 || Math.abs(rig.s - shadowS) > 6)) {
+    const shadowGapMs = tier >= 2 ? 85 : 120;
+    const shadowGapS = tier >= 2 ? 6 : 8;
+    if (sun && (switched || force || now - shadowTime > shadowGapMs || Math.abs(rig.s - shadowS) > shadowGapS)) {
       shadowTime = now;
       shadowS = rig.s;
-      camera.getWorldDirection(aim).multiplyScalar(42).add(camera.position);
-      const texel = 170 / key.shadow.mapSize.x;
+      camera.getWorldDirection(aim).multiplyScalar(38).add(camera.position);
+      const texel = 124 / key.shadow.mapSize.x;
       key.target.position.set(
         Math.round(aim.x / texel) * texel,
         Math.round(aim.y / texel) * texel,
@@ -562,13 +567,16 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     waterSpeed += (Math.min(1, Math.abs(rig.s-oldS)/Math.max(0.01,dt*28))-waterSpeed)*Math.min(1,dt*5);
     oldS = rig.s;
     u.uWake.value = reduced || rig.s < 110 || rig.s > 2690 ? 0 : waterSpeed;
-    const mirror = !lost && tier >= 2 && !mobile && rig.s > 585;
+    const mirror = !lost && tier >= 1 && !mobile && rig.s > 520;
     u.uReflect.value = mirror ? 1 : 0;
-    if (mirror && (force || now - reflectedAt > 95 || Math.abs(reflectedS - rig.s) > 7)) {
+    const mirrorGapMs = tier >= 2 ? 85 : 140;
+    const mirrorGapS = tier >= 2 ? 6 : 9;
+    const fastScroll = Math.abs(target - rig.s) > 45;
+    if (mirror && (force || (!(tier === 1 && fastScroll) && (now - reflectedAt > mirrorGapMs || Math.abs(reflectedS - rig.s) > mirrorGapS)))) {
       reflectedAt = now;
       reflectedS = rig.s;
       const plane = waterLevel(Math.min(2690,rig.s));
-      const factor = tier === 3 ? 0.36 : 0.20;
+      const factor = [0.22, 0.24, 0.36, 0.42][tier];
       reflection.setSize(Math.max(1,Math.round(buffer.x*factor)),Math.max(1,Math.round(bufferH*factor)));
       reflected.position.copy(camera.position);
       reflected.position.y = 2*plane - camera.position.y;
@@ -600,7 +608,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       bloom = null;
       gradePass = null;
     }
-    if (bloom) bloom.strength = 0.26 + 0.10 * atmo.lamps + 0.06 * atmo.night;
+    if (bloom) bloom.strength = 0.22 + 0.14 * atmo.lamps + 0.08 * atmo.night;
     if (gradePass) gradePass.uniforms.uTime.value = reduced ? 0 : time;
 
     if (hoverDirty && lastEvent) {
@@ -668,7 +676,9 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
           shadowTime = -Infinity;
         }
         resize();
-        try { sessionStorage.setItem("river-quality-v2", String(tier)); } catch { /* optional */ }
+        if (tier >= 2) {
+          try { sessionStorage.setItem("river-quality-v3", String(tier)); } catch { /* optional */ }
+        }
       }
     }
   };
