@@ -1,0 +1,336 @@
+// Binary Quixel photogrammetry mesh decoder (RSCN v1) + shared PBR scan materials.
+
+import {
+  BufferAttribute,
+  BufferGeometry,
+  Color,
+  DoubleSide,
+  FrontSide,
+  MeshStandardMaterial,
+  NoColorSpace,
+  SRGBColorSpace,
+  TextureLoader,
+  type Texture,
+} from "three";
+
+export interface ScanTextures {
+  scans?: Texture;
+  scansPbr?: Texture;
+  leaves?: Texture;
+}
+
+const cache = new Map<string, BufferGeometry>();
+let loading: Promise<void> | null = null;
+let loaded = false;
+
+let sharedScans: Texture | undefined;
+let sharedScansPbr: Texture | undefined;
+let sharedLeaves: Texture | undefined;
+
+export function isScanPackReady(): boolean {
+  return loaded;
+}
+
+export async function initScanPack(): Promise<void> {
+  if (loaded) return;
+  if (loading) return loading;
+  loading = (async () => {
+    const nodeProc = (globalThis as {
+      process?: { versions?: { node?: string }; getBuiltinModule?: (id: string) => Record<string, (...args: any[]) => any> };
+    }).process;
+    let buf: ArrayBuffer;
+    if (nodeProc?.versions?.node && nodeProc.getBuiltinModule) {
+      const { readFileSync } = nodeProc.getBuiltinModule("node:fs");
+      const { resolve } = nodeProc.getBuiltinModule("node:path");
+      const raw: Uint8Array = readFileSync(resolve("public/media/river-scans.bin"));
+      buf = raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.byteLength) as ArrayBuffer;
+    } else if (typeof window === "undefined") {
+      // Dedicated terrain/scatter WebWorker only needs C++ height/scatter math, not scan meshes.
+      loaded = true;
+      return;
+    } else {
+      const res = await fetch("/media/river-scans.bin");
+      if (!res.ok) throw new Error(`Failed to fetch river-scans.bin: ${res.status}`);
+      buf = await res.arrayBuffer();
+    }
+    decodeRscn(buf);
+    loaded = true;
+  })();
+  return loading;
+}
+
+function decodeRscn(buf: ArrayBuffer): void {
+  const dv = new DataView(buf);
+  const magic = String.fromCharCode(dv.getUint8(0), dv.getUint8(1), dv.getUint8(2), dv.getUint8(3));
+  if (magic !== "RSCN") throw new Error(`Invalid scan pack magic: ${magic}`);
+  const version = dv.getUint16(4, true);
+  if (version !== 1) throw new Error(`Unsupported RSCN version: ${version}`);
+  const count = dv.getUint16(6, true);
+
+  let off = 8;
+  const dec = new TextDecoder();
+  const entries: {
+    name: string;
+    bmin: [number, number, number];
+    bsiz: [number, number, number];
+    vertCount: number;
+    idxCount: number;
+    dataOff: number;
+  }[] = [];
+
+  for (let i = 0; i < count; i++) {
+    const nLen = dv.getUint8(off++);
+    const name = dec.decode(new Uint8Array(buf, off, nLen));
+    off += nLen;
+    const bmin: [number, number, number] = [dv.getFloat32(off, true), dv.getFloat32(off + 4, true), dv.getFloat32(off + 8, true)];
+    const bsiz: [number, number, number] = [dv.getFloat32(off + 12, true), dv.getFloat32(off + 16, true), dv.getFloat32(off + 20, true)];
+    const vertCount = dv.getUint32(off + 24, true);
+    const idxCount = dv.getUint32(off + 28, true);
+    const dataOff = dv.getUint32(off + 36, true);
+    off += 40;
+    entries.push({ name, bmin, bsiz, vertCount, idxCount, dataOff });
+  }
+
+  const chunkBase = off;
+  for (const e of entries) {
+    let p = chunkBase + e.dataOff;
+    const vc = e.vertCount;
+    const pos = new Float32Array(vc * 3);
+    const norm = new Float32Array(vc * 3);
+    const uv = new Float32Array(vc * 2);
+    const col = new Float32Array(vc * 3);
+
+    const inv65535 = 1 / 65535;
+    for (let i = 0; i < vc; i++) {
+      pos[i * 3] = e.bmin[0] + dv.getUint16(p, true) * inv65535 * e.bsiz[0];
+      pos[i * 3 + 1] = e.bmin[1] + dv.getUint16(p + 2, true) * inv65535 * e.bsiz[1];
+      pos[i * 3 + 2] = e.bmin[2] + dv.getUint16(p + 4, true) * inv65535 * e.bsiz[2];
+      p += 6;
+    }
+    const inv127 = 1 / 127;
+    for (let i = 0; i < vc; i++) {
+      const nx = dv.getInt8(p) * inv127;
+      const ny = dv.getInt8(p + 1) * inv127;
+      const nz = dv.getInt8(p + 2) * inv127;
+      const len = Math.hypot(nx, ny, nz) || 1;
+      norm[i * 3] = nx / len;
+      norm[i * 3 + 1] = ny / len;
+      norm[i * 3 + 2] = nz / len;
+      p += 3;
+    }
+    for (let i = 0; i < vc; i++) {
+      uv[i * 2] = dv.getUint16(p, true) * inv65535;
+      uv[i * 2 + 1] = dv.getUint16(p + 2, true) * inv65535;
+      p += 4;
+    }
+    const inv255Scale = 1.5 / 255;
+    for (let i = 0; i < vc; i++) {
+      const ao = dv.getUint8(p++) * inv255Scale;
+      col[i * 3] = ao;
+      col[i * 3 + 1] = ao;
+      col[i * 3 + 2] = ao;
+    }
+    if ((p - (chunkBase + e.dataOff)) % 2 !== 0) p++;
+    const idx = new Uint16Array(e.idxCount);
+    for (let i = 0; i < e.idxCount; i++) {
+      idx[i] = dv.getUint16(p, true);
+      p += 2;
+    }
+
+    const geom = new BufferGeometry();
+    geom.setAttribute("position", new BufferAttribute(pos, 3));
+    geom.setAttribute("normal", new BufferAttribute(norm, 3));
+    geom.setAttribute("uv", new BufferAttribute(uv, 2));
+    geom.setAttribute("color", new BufferAttribute(col, 3));
+    geom.setIndex(new BufferAttribute(idx, 1));
+    cache.set(e.name, geom);
+  }
+}
+
+export function scanGeometry(name: string): BufferGeometry {
+  const g = cache.get(name);
+  if (!g) throw new Error(`Unknown scan geometry: ${name}`);
+  return g.clone();
+}
+
+const readyListeners = new Set<() => void>();
+
+export function ensureScanTextures(onReady?: () => void): ScanTextures {
+  if (onReady) readyListeners.add(onReady);
+  const fireReady = () => {
+    for (const fn of readyListeners) fn();
+  };
+  if (!sharedScans) {
+    const loader = new TextureLoader();
+    sharedScans = loader.load("/media/river-scans.webp", (t) => {
+      t.colorSpace = SRGBColorSpace;
+      t.anisotropy = 2;
+      fireReady();
+    });
+    if (sharedScans) {
+      sharedScans.colorSpace = SRGBColorSpace;
+      sharedScans.anisotropy = 2;
+    }
+    sharedScansPbr = loader.load("/media/river-scans-pbr.webp", (t) => {
+      t.colorSpace = NoColorSpace;
+      t.anisotropy = 2;
+      fireReady();
+    });
+    if (sharedScansPbr) {
+      sharedScansPbr.colorSpace = NoColorSpace;
+      sharedScansPbr.anisotropy = 2;
+    }
+    sharedLeaves = loader.load("/media/river-leaves.webp", (t) => {
+      t.colorSpace = SRGBColorSpace;
+      fireReady();
+    });
+    if (sharedLeaves) sharedLeaves.colorSpace = SRGBColorSpace;
+  }
+  return { scans: sharedScans, scansPbr: sharedScansPbr, leaves: sharedLeaves };
+}
+
+export function disposeSharedScanTextures(): void {
+  sharedScans?.dispose();
+  sharedScansPbr?.dispose();
+  sharedLeaves?.dispose();
+  sharedScans = undefined;
+  sharedScansPbr = undefined;
+  sharedLeaves = undefined;
+  readyListeners.clear();
+}
+
+export interface ScanMaterialOptions {
+  kind: "solid" | "foliage" | "canopy";
+  wind?: { value: number };
+  tintWeight?: number;
+  roughness?: number;
+  emissive?: number;
+  emissiveIntensity?: number;
+  alphaTest?: number;
+  normalScale?: number;
+}
+
+/**
+ * Create a Three.js MeshStandardMaterial backed by our Quixel photogrammetry maps,
+ * screen-space cotangent normal + roughness unpacking, subtle vertex/instance tinting, and optional wind.
+ */
+export function createScanMaterial(opts: ScanMaterialOptions): MeshStandardMaterial {
+  const tex = ensureScanTextures();
+  const isSolid = opts.kind === "solid";
+  const isCanopy = opts.kind === "canopy";
+  const tintWeight = opts.tintWeight ?? (isSolid ? 0.24 : 0.26);
+  const normalScale = opts.normalScale ?? (isSolid ? 0.85 : 0.55);
+
+  const mapTex = isCanopy ? tex.leaves : tex.scans;
+  const mat = new MeshStandardMaterial({
+    ...(mapTex ? { map: mapTex } : {}),
+    vertexColors: true,
+    roughness: opts.roughness ?? (isSolid ? 0.88 : 0.84),
+    metalness: 0.02,
+    side: isSolid ? FrontSide : DoubleSide,
+    alphaTest: isSolid ? 0 : (opts.alphaTest ?? 0.24),
+    alphaToCoverage: !isSolid,
+    emissive: opts.emissive !== undefined ? new Color(opts.emissive) : new Color(0x000000),
+    emissiveIntensity: opts.emissiveIntensity ?? 0,
+  });
+
+  mat.onBeforeCompile = (shader) => {
+    shader.uniforms.uScanPbr = { value: isCanopy ? null : tex.scansPbr };
+    shader.uniforms.uWind = opts.wind ?? { value: 0 };
+
+    let vs = shader.vertexShader;
+    if (opts.wind) {
+      vs = "uniform float uWind;\n" + vs.replace(
+        "#include <begin_vertex>",
+        `#include <begin_vertex>
+         #ifdef USE_INSTANCING
+           float phase = instanceMatrix[3].x * 0.14 + instanceMatrix[3].z * 0.06;
+           float gust = sin(phase + uWind * 1.7) - sin(phase);
+           transformed.x += gust * max(0.0, position.y - 0.6) * 0.017;
+           transformed.z += gust * min(1.0, max(0.0, position.y - 0.55)) * 0.052;
+         #endif`,
+      );
+    }
+
+    // Preserve AO in vColor while softening instanceColor so scan photography stays true to tone
+    vs = vs.replace(
+      "#include <color_vertex>",
+      `#include <color_vertex>
+       #if defined( USE_COLOR_ALPHA ) || defined( USE_COLOR )
+         #ifdef USE_INSTANCING_COLOR
+           vColor.xyz = color.xyz * mix(vec3(1.0), instanceColor.xyz, ${tintWeight.toFixed(2)});
+         #endif
+       #endif`,
+    );
+    shader.vertexShader = vs;
+
+    let fs = shader.fragmentShader;
+    if (!isCanopy) {
+      fs =
+        "uniform sampler2D uScanPbr;\n" +
+        fs.replace(
+          "#include <roughnessmap_fragment>",
+          `#include <roughnessmap_fragment>
+           #ifdef USE_MAP
+             vec3 scanPbr = texture2D(uScanPbr, vMapUv).rgb;
+             roughnessFactor *= mix(0.62, 1.15, scanPbr.b);
+           #endif`,
+        );
+    }
+
+    const normalMapBody = isCanopy
+      ? ""
+      : `
+           #ifdef USE_MAP
+             vec2 sn = scanPbr.rg * 2.0 - 1.0;
+             vec3 mapN = normalize(vec3(sn * ${normalScale.toFixed(2)}, sqrt(max(0.01, 1.0 - dot(sn, sn)))));
+             vec3 q0 = dFdx(-vViewPosition.xyz);
+             vec3 q1 = dFdy(-vViewPosition.xyz);
+             vec2 st0 = dFdx(vMapUv.st);
+             vec2 st1 = dFdy(vMapUv.st);
+             float det = st0.x * st1.y - st0.y * st1.x;
+             if (abs(det) > 1e-8) {
+               vec3 S = (q0 * st1.y - q1 * st0.y) / det;
+               vec3 T = (-q0 * st1.x + q1 * st0.x) / det;
+               float invMax = inversesqrt(max(dot(S, S), dot(T, T)));
+               mat3 tbn = mat3(S * invMax, T * invMax, normal);
+               normal = normalize(tbn * mapN);
+             }
+           #endif`;
+
+    // For DoubleSide foliage/canopy cards, undo Three.js backface normal flip and bias toward a sunlit dome
+    const foliageNormalFix = isSolid
+      ? ""
+      : `
+           vec3 viewUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
+           vec3 domeBias = normalize(viewUp + normalize(vViewPosition) * 0.24);
+           normal = normalize(mix(normal, domeBias, 0.55));`;
+
+    const unflipNormal = isSolid
+      ? ""
+      : `
+           float fdir = gl_FrontFacing ? 1.0 : -1.0;
+           normal *= fdir;`;
+
+    fs = fs.replace(
+      "#include <normal_fragment_maps>",
+      `#include <normal_fragment_maps>${unflipNormal}${normalMapBody}${foliageNormalFix}`,
+    );
+
+    if (!isSolid) {
+      fs = fs.replace(
+        "#include <lights_fragment_end>",
+        `#include <lights_fragment_end>
+         #ifdef RE_IndirectDiffuse
+           reflectedLight.indirectDiffuse += diffuseColor.rgb * irradiance * (0.08 * RECIPROCAL_PI);
+         #endif
+         #if ( NUM_DIR_LIGHTS > 0 )
+           float backLit = pow(saturate(dot(geometryViewDir, -directionalLights[0].direction) * 0.5 + 0.5), 1.6);
+           reflectedLight.directDiffuse += diffuseColor.rgb * directionalLights[0].color * vec3(1.04, 1.01, 0.80) * (0.07 + 0.08 * backLit) * RECIPROCAL_PI;
+         #endif`,
+      );
+    }
+    shader.fragmentShader = fs;
+  };
+  return mat;
+}

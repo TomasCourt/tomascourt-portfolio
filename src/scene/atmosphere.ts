@@ -29,14 +29,14 @@ interface Key {
 }
 
 const KEYS: Key[] = [
-  { s: -100, elev: 6, az: -11, zenith: "#435886", horizon: "#ffc293", ground: "#3a3245", fog: "#c99d92", fogNear: 80, fogFar: 1000, sun: "#ffb47c", sunI: 2.6, hemiSky: "#9aa8d0", hemiGround: "#8a6a58", hemiI: 1.83, deep: "#164957", shallow: "#589e9e", stars: 0.12, night: 0.1, exposure: 0.95 },
-  { s: 160, elev: 15, az: 40, zenith: "#30528f", horizon: "#f2c4a0", ground: "#454556", fog: "#d2b3a2", fogNear: 80, fogFar: 1000, sun: "#ffc890", sunI: 2.9, hemiSky: "#a6b8da", hemiGround: "#7c6a5a", hemiI: 1.4, deep: "#1c4356", shallow: "#47808a", stars: 0, night: 0, exposure: 0.98 },
-  { s: 520, elev: 22, az: 45, zenith: "#3c6cb4", horizon: "#e6d6c6", ground: "#50564a", fog: "#c9d0d2", fogNear: 90, fogFar: 1050, sun: "#ffe6c8", sunI: 3.0, hemiSky: "#a9c4e6", hemiGround: "#6e624c", hemiI: 1.25, deep: "#1f4855", shallow: "#58887f", stars: 0, night: 0, exposure: 1.0 },
-  { s: 1150, elev: 44, az: 105, zenith: "#2e6ec4", horizon: "#cfe2ef", ground: "#5f6a55", fog: "#bfd4e0", fogNear: 100, fogFar: 1150, sun: "#fff4e4", sunI: 3.2, hemiSky: "#b6d2f0", hemiGround: "#6d6a50", hemiI: 1.22, deep: "#1c4a57", shallow: "#4f8c86", stars: 0, night: 0, exposure: 1.0 },
-  { s: 1720, elev: 13, az: 160, zenith: "#4964a6", horizon: "#f6c48c", ground: "#5a4a3c", fog: "#dfb48c", fogNear: 80, fogFar: 980, sun: "#ffc27c", sunI: 2.9, hemiSky: "#a0b0d6", hemiGround: "#6a5440", hemiI: 1.12, deep: "#1f4050", shallow: "#5a7f78", stars: 0, night: 0.05, exposure: 1.0 },
-  { s: 2200, elev: 1.5, az: 178, zenith: "#2a2c5c", horizon: "#ff8c58", ground: "#3c2d34", fog: "#c47a68", fogNear: 60, fogFar: 820, sun: "#ff7e4a", sunI: 2.2, hemiSky: "#7a76a6", hemiGround: "#4a3030", hemiI: 0.78, deep: "#1d2c40", shallow: "#4a4a5a", stars: 0.08, night: 0.3, exposure: 1.02 },
-  { s: 2520, elev: -7, az: 186, zenith: "#121a3d", horizon: "#4e3c6c", ground: "#1a1626", fog: "#3a3358", fogNear: 45, fogFar: 680, sun: "#ff9a6a", sunI: 0, hemiSky: "#4a5288", hemiGround: "#1a1424", hemiI: 0.6, deep: "#0e1a2c", shallow: "#23304a", stars: 0.65, night: 0.78, exposure: 1.06 },
-  { s: 2900, elev: -22, az: 200, zenith: "#060a1a", horizon: "#18223f", ground: "#0a0c16", fog: "#151c35", fogNear: 45, fogFar: 640, sun: "#ff9a6a", sunI: 0, hemiSky: "#3a4a7a", hemiGround: "#0c0c14", hemiI: 0.5, deep: "#070f1d", shallow: "#142238", stars: 1, night: 1, exposure: 1.1 },
+  { s: -100, elev: 6, az: -11, zenith: "#405482", horizon: "#f5b88a", ground: "#362f42", fog: "#c4988d", fogNear: 105, fogFar: 1150, sun: "#ffb278", sunI: 2.15, hemiSky: "#7f94c6", hemiGround: "#5a463b", hemiI: 1.18, deep: "#154452", shallow: "#4c8f90", stars: 0.12, night: 0.1, exposure: 0.92 },
+  { s: 160, elev: 15, az: 40, zenith: "#2e508c", horizon: "#ecc09b", ground: "#424252", fog: "#cca996", fogNear: 100, fogFar: 1120, sun: "#ffc48b", sunI: 2.48, hemiSky: "#94aad2", hemiGround: "#665648", hemiI: 1.06, deep: "#1a4153", shallow: "#447b85", stars: 0, night: 0, exposure: 0.94 },
+  { s: 520, elev: 22, az: 45, zenith: "#3a6ab0", horizon: "#e2d2c2", ground: "#4c5246", fog: "#c4ccce", fogNear: 100, fogFar: 1120, sun: "#ffe2c2", sunI: 2.68, hemiSky: "#9ebade", hemiGround: "#665a46", hemiI: 1.02, deep: "#1e4653", shallow: "#52827a", stars: 0, night: 0, exposure: 0.96 },
+  { s: 1150, elev: 44, az: 105, zenith: "#2d6bc0", horizon: "#cbe0ed", ground: "#5a6550", fog: "#bbd0dc", fogNear: 110, fogFar: 1200, sun: "#fff2e0", sunI: 2.86, hemiSky: "#aed0ee", hemiGround: "#64614a", hemiI: 1.04, deep: "#1b4855", shallow: "#4c8882", stars: 0, night: 0, exposure: 0.96 },
+  { s: 1720, elev: 13, az: 160, zenith: "#4660a0", horizon: "#efc08a", ground: "#544638", fog: "#d6ad88", fogNear: 90, fogFar: 1040, sun: "#ffbe78", sunI: 2.46, hemiSky: "#98a8cf", hemiGround: "#5e4b39", hemiI: 0.92, deep: "#1d3d4d", shallow: "#547972", stars: 0, night: 0.05, exposure: 0.96 },
+  { s: 2200, elev: 1.5, az: 178, zenith: "#282a58", horizon: "#f48856", ground: "#382a31", fog: "#b87464", fogNear: 70, fogFar: 860, sun: "#ff7c48", sunI: 1.98, hemiSky: "#7672a2", hemiGround: "#452d2d", hemiI: 0.72, deep: "#1b2a3e", shallow: "#444656", stars: 0.08, night: 0.3, exposure: 0.98 },
+  { s: 2520, elev: -7, az: 186, zenith: "#121a3d", horizon: "#4e3c6c", ground: "#1a1626", fog: "#3a3358", fogNear: 50, fogFar: 700, sun: "#ff9a6a", sunI: 0, hemiSky: "#4c568c", hemiGround: "#1a1524", hemiI: 0.56, deep: "#0e1a2c", shallow: "#23304a", stars: 0.65, night: 0.78, exposure: 1.04 },
+  { s: 2900, elev: -22, az: 200, zenith: "#060a1a", horizon: "#18223f", ground: "#0a0c16", fog: "#151c35", fogNear: 50, fogFar: 660, sun: "#ff9a6a", sunI: 0, hemiSky: "#3e5288", hemiGround: "#10121e", hemiI: 0.48, deep: "#070f1d", shallow: "#142238", stars: 1, night: 1, exposure: 1.08 },
 ];
 
 const COLOR_FIELDS = ["zenith", "horizon", "ground", "fog", "sun", "hemiSky", "hemiGround", "deep", "shallow"] as const;
@@ -105,7 +105,7 @@ export function sampleAtmosphere(s: number, out: Atmosphere): Atmosphere {
   } else {
     out.lightDir.copy(out.moonDir);
     out.lightColor.copy(MOON_COLOR);
-    out.lightI = 0.55 * out.night;
+    out.lightI = 0.62 * out.night;
   }
   out.lamps = smoothstep(0.05, 0.75, out.night);
   return out;

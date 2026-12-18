@@ -10,6 +10,7 @@ import {
   ConeGeometry,
   CylinderGeometry,
   DoubleSide,
+  Euler,
   Float32BufferAttribute,
   Group,
   InstancedMesh,
@@ -17,8 +18,9 @@ import {
   Mesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
+  NoColorSpace,
   Object3D,
-  PlaneGeometry, Points, PointsMaterial, TorusGeometry,
+  PlaneGeometry, Points, PointsMaterial, Quaternion, TorusGeometry,
   ShaderMaterial,
   Sprite,
   SpriteMaterial,
@@ -36,7 +38,8 @@ import { dockS, dockSide, lanternS, milestoneS, S, screenS } from "./layout";
 import { rng, smoothstep } from "./math";
 import { WATERFALLS, addZone, frameAt, halfWidth, heightAt, riverDepth, waterLevel } from "./river";
 import { wasmProp, type PropKey } from "./wasmAssets";
-import { labelTexture, signTexture } from "./textures";
+import { createScanMaterial, scanGeometry } from "./scanPack";
+import { DISPLAY_FONT, BODY_FONT, labelTexture, signTexture } from "./textures";
 import { paint, rockGeometry } from "./vegetation";
 import { WaterLights } from "./water";
 
@@ -182,9 +185,10 @@ export class Landmarks {
   private beamMat?: ShaderMaterial;
   private drifters?: { mesh: InstancedMesh; s0: Float32Array; frac: Float32Array; glows: Int32Array; from: number; to: number };
   private windowMat = new MeshStandardMaterial({
-    color: "#4e6d84",
-    roughness: 0.16,
-    metalness: 0.34,
+    color: "#436278",
+    roughness: 0.12,
+    metalness: 0.58,
+    envMapIntensity: 1.35,
     emissive: WARM.clone(),
     emissiveIntensity: 0.08,
   });
@@ -194,6 +198,9 @@ export class Landmarks {
   private solid = new MeshStandardMaterial({ vertexColors: true, flatShading: false, roughness: 0.85 });
   private instancedMat = new MeshStandardMaterial({ vertexColors: true, flatShading: false, roughness: 0.85 });
   private craftTex?: Texture;
+  private craftPbrTex?: Texture;
+  private cliffTransforms: { m: Matrix4; c: Color }[] = [];
+  private quayTransforms: Matrix4[] = [];
   private flecks: Points[] = [];
   private markers: Mesh[] = [];
   private lanterns: MeshStandardMaterial[] = [];
@@ -215,42 +222,72 @@ export class Landmarks {
     this.group.name = "landmarks";
     this.windowMat.toneMapped = false;
     this.glassMat.toneMapped = false;
-    this.craftTex = new TextureLoader().load("/media/river-craft.webp", (tex) => {
-      if (this.disposed) return tex.dispose();
-      tex.colorSpace = SRGBColorSpace;
-      this.solid.onBeforeCompile = (shader) => {
-        shader.uniforms.uCraft = { value: tex };
-        shader.vertexShader =
-          "varying vec3 vCraftP; varying vec3 vCraftN;\n" +
-          shader.vertexShader.replace(
-            "#include <begin_vertex>",
-            `#include <begin_vertex>
-             vCraftP = (modelMatrix * vec4(position, 1.0)).xyz;
-             vCraftN = normalize(mat3(modelMatrix) * normal);`,
-          );
-        shader.fragmentShader =
-          "uniform sampler2D uCraft; varying vec3 vCraftP; varying vec3 vCraftN;\n" +
-          shader.fragmentShader.replace(
+    const loader = new TextureLoader();
+    this.craftTex = loader.load("/media/river-craft.webp", () => {
+      if (!this.disposed) this.invalidate();
+    });
+    if (this.craftTex) {
+      this.craftTex.colorSpace = SRGBColorSpace;
+      this.craftTex.anisotropy = 4;
+    }
+    this.craftPbrTex = loader.load("/media/river-craft-pbr.webp", () => {
+      if (!this.disposed) this.invalidate();
+    });
+    if (this.craftPbrTex) {
+      this.craftPbrTex.colorSpace = NoColorSpace;
+      this.craftPbrTex.anisotropy = 4;
+    }
+    const craftUniform = { value: this.craftTex };
+    const craftPbrUniform = { value: this.craftPbrTex };
+    this.solid.onBeforeCompile = (shader) => {
+      shader.uniforms.uCraft = craftUniform;
+      shader.uniforms.uCraftPbr = craftPbrUniform;
+      shader.vertexShader =
+        "varying vec3 vCraftP; varying vec3 vCraftN;\n" +
+        shader.vertexShader.replace(
+          "#include <begin_vertex>",
+          `#include <begin_vertex>
+           vCraftP = (modelMatrix * vec4(position, 1.0)).xyz;
+           vCraftN = normalize(mat3(modelMatrix) * normal);`,
+        );
+      shader.fragmentShader =
+        "uniform sampler2D uCraft; uniform sampler2D uCraftPbr; varying vec3 vCraftP; varying vec3 vCraftN;\n" +
+        shader.fragmentShader
+          .replace(
             "#include <color_fragment>",
             `#include <color_fragment>
-             vec3 w = abs(vCraftN);
-             w = w * w;
-             w /= max(w.x + w.y + w.z, 0.0001);
-             vec2 p = vCraftP.zy * w.x + vCraftP.xz * w.y + vCraftP.xy * w.z;
-             vec2 uvC = abs(fract(p * 0.24 * 0.5) * 2.0 - 1.0);
+             vec3 cw = abs(vCraftN);
+             cw = cw * cw;
+             cw /= max(cw.x + cw.y + cw.z, 0.0001);
+             vec2 cp = vCraftP.zy * cw.x + vCraftP.xz * cw.y + vCraftP.xy * cw.z;
+             vec2 uvC = abs(fract(cp * 0.34 * 0.5) * 2.0 - 1.0);
              float sat = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b) - min(min(diffuseColor.r, diffuseColor.g), diffuseColor.b);
              float luma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-             vec2 cell = (sat < 0.085 && luma < 0.42) ? vec2(0.0, 0.0)
-               : (sat < 0.14 && luma >= 0.42) ? vec2(0.5, 0.0)
-               : (abs(vCraftN.y) > 0.58 ? vec2(0.0, 0.5) : vec2(0.5, 0.5));
-             vec3 texC = texture2D(uCraft, cell + 0.015 + uvC * 0.47).rgb;
-             float nearFade = 1.0 - smoothstep(42.0, 125.0, length(vCraftP - cameraPosition));
-             diffuseColor.rgb *= mix(vec3(1.0), 0.72 + texC * 0.52, nearFade * 0.65);`,
+             float chroma = sat / max(luma, 0.05);
+             bool slopedRoof = abs(vCraftN.y) > 0.46 && abs(vCraftN.y) < 0.96;
+             vec2 cell = slopedRoof ? vec2(0.0, 0.5)
+               : (chroma < 0.42 && luma < 0.46) ? vec2(0.0, 0.0)
+               : (luma >= 0.46 && chroma < 0.52) ? vec2(0.5, 0.0)
+               : vec2(0.5, 0.5);
+             vec2 stCraft = cell + 0.015 + uvC * 0.47;
+             vec3 texC = texture2D(uCraft, stCraft).rgb;
+             vec3 craftPbr = texture2D(uCraftPbr, stCraft).rgb;
+             float nearFade = 1.0 - smoothstep(135.0, 340.0, length(vCraftP - cameraPosition));
+             diffuseColor.rgb *= mix(vec3(1.0), 0.54 + texC * 0.92, nearFade * 0.86);`,
+          )
+          .replace(
+            "#include <roughnessmap_fragment>",
+            `#include <roughnessmap_fragment>
+             roughnessFactor = mix(roughnessFactor, clamp(craftPbr.b, 0.35, 0.98), nearFade * 0.88);`,
+          )
+          .replace(
+            "#include <normal_fragment_maps>",
+            `#include <normal_fragment_maps>
+             vec2 cn = craftPbr.rg * 2.0 - 1.0;
+             normal = normalize(normal + (viewMatrix * vec4(cn.x * cw.z + cn.y * cw.x, cn.y * cw.y, cn.x * cw.y + cn.y * cw.z, 0.0)).xyz * (0.78 * nearFade));`,
           );
-      };
-      this.solid.needsUpdate = true;
-      this.invalidate();
-    });
+    };
+    this.solid.needsUpdate = true;
     data.milestones.forEach((m, i) => this.milestone(i, data.milestones.length, m));
     data.companies.forEach((c, i) => {
       if (c.kind === "bridge") this.bridge(i, c);
@@ -277,6 +314,40 @@ export class Landmarks {
         this.markers.push(mark);
         this.group.add(mark);
       }
+    }
+    if (this.cliffTransforms.length) {
+      const cliffs = new InstancedMesh(
+        scanGeometry("cliff_hero"),
+        createScanMaterial({ kind: "solid", tintWeight: 0.72, roughness: 0.94, normalScale: 0.95 }),
+        this.cliffTransforms.length,
+      );
+      cliffs.name = "cliffs-photogrammetry";
+      cliffs.castShadow = this.quality === "high";
+      cliffs.receiveShadow = true;
+      cliffs.layers.enable(1);
+      this.cliffTransforms.forEach(({ m, c }, idx) => {
+        cliffs.setMatrixAt(idx, m);
+        cliffs.setColorAt(idx, c);
+      });
+      cliffs.instanceMatrix.needsUpdate = true;
+      if (cliffs.instanceColor) cliffs.instanceColor.needsUpdate = true;
+      cliffs.computeBoundingSphere();
+      this.group.add(cliffs);
+    }
+    if (this.quayTransforms.length) {
+      const quays = new InstancedMesh(
+        scanGeometry("quay_boulder"),
+        createScanMaterial({ kind: "solid", tintWeight: 0.16, roughness: 0.82, normalScale: 0.85 }),
+        this.quayTransforms.length,
+      );
+      quays.name = "quays-photogrammetry";
+      quays.castShadow = this.quality === "high";
+      quays.receiveShadow = true;
+      quays.layers.enable(1);
+      this.quayTransforms.forEach((m, idx) => quays.setMatrixAt(idx, m));
+      quays.instanceMatrix.needsUpdate = true;
+      quays.computeBoundingSphere();
+      this.group.add(quays);
     }
   }
 
@@ -357,19 +428,53 @@ export class Landmarks {
         }
       }
     }
-    // Stone riverfront quay boulders anchoring the terrace edge
+    // Stone riverfront quay boulders (Quixel Nordic Beach Boulder photogrammetry)
     for (let k = -3; k <= 3; k++) {
       const bs = s + k * 4.4 + (r() - 0.5) * 1.4;
       const bR = halfWidth(bs);
       const bW = waterLevel(bs);
       const sz = 0.8 + r() * 0.9;
-      riverMatrix(bs, side * (bR + 1.1 + r() * 0.9), bW + 0.35, M);
-      L.makeRotationY(r() * Math.PI).scale(new Vector3(sz * 1.2, sz * 0.75, sz));
-      solid.push(paint(rockGeometry(), k % 2 ? "#7b756d" : "#8d857b").applyMatrix4(L.premultiply(M)));
+      riverMatrix(bs, side * (bR + 1.1 + r() * 0.9), bW + 0.42, M);
+      L.makeRotationY(r() * Math.PI).scale(new Vector3(sz * 1.05, sz * 0.85, sz));
+      this.quayTransforms.push(L.clone().premultiply(M));
     }
-    // Gravel walkway from the pier to the hero station
-    riverMatrix(s, side * (R + 6.4), ground - 0.02, M);
-    solid.push(paint(new BoxGeometry(2.6, 0.08, 7.6), "#a89d8b").applyMatrix4(M));
+    // Low stone-masonry quay terrace borders anchoring the bank & pier entrance
+    for (const [segStart, segEnd] of [[-20.5, -2.3], [2.3, 21.0]] as const) {
+      const len = segEnd - segStart;
+      const midS = s + (segStart + segEnd) * 0.5;
+      const midR = halfWidth(midS);
+      riverMatrix(midS, side * (midR + 2.65), ground - 0.52, M);
+      solid.push(paint(new BoxGeometry(len, 1.32, 0.68), "#6d675e").applyMatrix4(M));
+      riverMatrix(midS, side * (midR + 2.65), ground + 0.19, M);
+      solid.push(paint(new BoxGeometry(len + 0.12, 0.16, 0.82), "#878076").applyMatrix4(M));
+    }
+    for (const ps of [-2.25, 2.25]) {
+      riverMatrix(s + ps, side * (halfWidth(s + ps) + 2.65), ground + 0.18, M);
+      solid.push(paint(new BoxGeometry(0.56, 0.72, 0.56), "#766f66").applyMatrix4(M));
+      solid.push(paint(new BoxGeometry(0.68, 0.14, 0.68).translate(0, 0.40, 0), "#8e877d").applyMatrix4(M));
+    }
+
+    // Gravel walkway from the pier to the hero station + stone courtyard apron & terrace curbs
+    riverMatrix(s, side * (R + 6.4), ground - 0.04, M);
+    solid.push(paint(new BoxGeometry(2.8, 0.10, 7.8), "#9e9484").applyMatrix4(M));
+    for (const ex of [-1.48, 1.48]) {
+      solid.push(paint(new BoxGeometry(0.24, 0.18, 7.8), "#736c63").translate(ex, 0.05, 0).applyMatrix4(M));
+    }
+    riverMatrix(s + 0.5, side * (R + 10.6), ground - 0.08, M);
+    solid.push(paint(new BoxGeometry(13.2, 0.14, 7.8), "#968c7d").applyMatrix4(M));
+    solid.push(paint(new BoxGeometry(13.6, 0.22, 0.36).translate(0, 0.07, side * 3.9), "#746d64").applyMatrix4(M));
+    for (const cx of [-6.65, 6.65]) {
+      solid.push(paint(new BoxGeometry(0.36, 0.22, 7.8), "#746d64").translate(cx, 0.07, 0).applyMatrix4(M));
+    }
+    // Rear terrace retaining curb & courtyard bench
+    riverMatrix(s + 0.5, side * (R + 15.8), ground - 0.06, M);
+    solid.push(paint(new BoxGeometry(14.0, 0.55, 0.46), "#6d675e").applyMatrix4(M));
+    solid.push(paint(new BoxGeometry(14.2, 0.12, 0.58).translate(0, 0.32, 0), "#878076").applyMatrix4(M));
+    riverMatrix(s - 4.4, side * (R + 7.2), ground + 0.22, M);
+    solid.push(paint(new BoxGeometry(1.9, 0.12, 0.52), "#6e4e34").applyMatrix4(M));
+    for (const bx of [-0.72, 0.72]) {
+      solid.push(paint(new BoxGeometry(0.14, 0.44, 0.46).translate(bx, -0.18, 0), "#5b554d").applyMatrix4(M));
+    }
     // moored boat
     riverMatrix(s + 3.6, side * (R - deckLen * 0.55), W + 0.12, M);
     solid.push(boatGeometry(["#e8e2d6", "#2f5d7c", "#b5503a", "#3f6b4a"][i % 4]).applyMatrix4(M));
@@ -402,6 +507,11 @@ export class Landmarks {
       const hm = new Matrix4().multiplyMatrices(M, L);
       solid.push(propGeometry(hKey, seed, slope, false).applyMatrix4(hm));
       addPropWindows(hKey, hm, windows, seed, slope);
+      // Courtyard gravel apron & stone stepping curb anchoring each house to the terrace
+      L.makeTranslation(0, 0.08, 0.6);
+      solid.push(paint(new BoxGeometry(7.2, 0.14, 6.4), "#948a7b").applyMatrix4(L.clone().premultiply(hm)));
+      L.makeTranslation(0, 0.11, -2.6);
+      solid.push(paint(new BoxGeometry(6.8, 0.18, 0.34), "#736c63").applyMatrix4(L.clone().premultiply(hm)));
       // Low split-rail timber fence beside front yard
       L.makeTranslation(0, 0.35, -3.6);
       solid.push(paint(new BoxGeometry(3.6, 0.09, 0.09), "#694c34").applyMatrix4(L.clone().premultiply(hm)));
@@ -411,13 +521,16 @@ export class Landmarks {
       }
     });
 
-    const signPos = this.sign(s - 11.5, side, c, solid);
+    const signS = c.id === "tecton" ? s - 14.2 : s - 11.5;
+    const signBankOffset = c.id === "tecton" ? 5.2 : 3.4;
+    const signPos = this.sign(signS, side, c, solid, signBankOffset);
     const heroFocus = worldPoint(s + 0.5, side * (R + 11.0), ground + 2.4);
     this.pois.push({ s, pos: signPos.clone().lerp(heroFocus, 0.5), side, range: 135, strength: 0.55 });
 
-    // lamp post by the dock
+    // lamp post by the dock (with stone base plinth)
     const lampPos = worldPoint(s + 5, side * (R + 2.2), ground + 3.6);
     riverMatrix(s + 5, side * (R + 2.2), ground, M);
+    solid.push(paint(new BoxGeometry(0.64, 0.28, 0.64).translate(0, 0.06, 0), "#766f66").applyMatrix4(M));
     solid.push(paint(new CylinderGeometry(0.1, 0.14, 3.6, 6).translate(0, 1.8, 0), "#2c2a28").applyMatrix4(M));
     const lampHead = new Mesh(new BoxGeometry(0.42, 0.5, 0.42), this.glassMat);
     lampHead.position.copy(lampPos);
@@ -432,9 +545,9 @@ export class Landmarks {
   }
 
   /** Human-scale harbor sign beside the pier entrance so it never blocks the architecture. */
-  private sign(signS: number, side: number, c: SceneData["companies"][number], solid: BufferGeometry[]) {
+  private sign(signS: number, side: number, c: SceneData["companies"][number], solid: BufferGeometry[], bankOffset = 3.2) {
     const R = halfWidth(signS);
-    const signV = side * (R + 3.2);
+    const signV = side * (R + bankOffset);
     const signBase = waterLevel(signS) + 1.35;
     const signPos = worldPoint(signS, signV, signBase + 2.15);
     const f = frameAt(signS);
@@ -451,9 +564,51 @@ export class Landmarks {
       solid.push(paint(new CylinderGeometry(0.13, 0.15, 3.0, 6), "#4a3626").applyMatrix4(L.premultiply(signM)));
     }
     const tex = signTexture(c.name, c.sign, c.accent);
+    const cv = tex.image as HTMLCanvasElement | undefined;
+    const ctx = cv?.getContext?.("2d");
+    if (ctx) {
+      const w = cv!.width || 1024;
+      const h = cv!.height || 360;
+      const g = ctx.createLinearGradient(0, 0, 0, h);
+      g.addColorStop(0, "#fbf6ec");
+      g.addColorStop(1, "#efe4ce");
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, w, h);
+      ctx.globalAlpha = 0.04;
+      for (let k = 0; k < 22; k++) {
+        ctx.fillStyle = k % 2 ? "#7a5a3a" : "#b08a60";
+        ctx.fillRect(0, (k / 22) * h + Math.sin(k * 7) * 3, w, 2 + (k % 3));
+      }
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = "#3a2719";
+      ctx.lineWidth = 22;
+      ctx.strokeRect(11, 11, w - 22, h - 22);
+      ctx.textAlign = "center";
+      ctx.textBaseline = "alphabetic";
+      let tPx = 140;
+      ctx.font = `700 ${tPx}px ${DISPLAY_FONT}`;
+      while (ctx.measureText(c.name).width > w - 116 && tPx > 24) {
+        tPx -= 4;
+        ctx.font = `700 ${tPx}px ${DISPLAY_FONT}`;
+      }
+      ctx.fillStyle = "#110c08";
+      ctx.fillText(c.name, w / 2, h * 0.5 + tPx * 0.25);
+      ctx.fillStyle = c.accent;
+      ctx.fillRect(w / 2 - 84, h * 0.61, 168, 7);
+      let sPx = 48;
+      ctx.font = `600 ${sPx}px ${BODY_FONT}`;
+      while (ctx.measureText(c.sign).width > w - 130 && sPx > 20) {
+        sPx -= 2;
+        ctx.font = `600 ${sPx}px ${BODY_FONT}`;
+      }
+      ctx.fillStyle = "#1d1510";
+      ctx.fillText(c.sign, w / 2, h * 0.83);
+      tex.needsUpdate = true;
+    }
+    tex.anisotropy = 4;
     const board = new Mesh(
       new PlaneGeometry(bw, bhgt),
-      new MeshStandardMaterial({ map: tex, emissive: "#ffffff", emissiveMap: tex, emissiveIntensity: 0.35, roughness: 0.85 }),
+      new MeshStandardMaterial({ map: tex, emissive: "#fff3df", emissiveMap: tex, emissiveIntensity: 0.16, roughness: 0.90 }),
     );
     board.position.copy(signPos).addScaledVector(face, 0.12);
     board.rotation.y = yaw;
@@ -877,15 +1032,18 @@ export class Landmarks {
         const b = rockGeometry().rotateY(i*2.39).scale(size,size*.78,size*1.38);
         parts.push(paint(b.translate(center.x,center.y,center.z),i%3?"#5e6062":"#45494e"));
       }
-      // Large canyon rock buttresses framing each waterfall lip so the water drop breaks naturally
+      // Quixel granite cliff buttresses framing each waterfall lip
       for (const side of [-1, 1]) {
         for (let k = 0; k < 4; k++) {
           const ps = s - 2.5 + k * 2.1;
           const R = halfWidth(ps);
-          const center = worldPoint(ps, side * (R * 0.92 + k * 0.6), waterLevel(ps) - 0.8);
-          const size = 1.6 + rand() * 1.9;
-          const b = rockGeometry().rotateY(k * 1.4 + side).scale(size * 1.25, size * 1.05, size * 1.35);
-          parts.push(paint(b.translate(center.x, center.y, center.z), k % 2 ? "#595c61" : "#44484d"));
+          const center = worldPoint(ps, side * (R * 0.92 + k * 0.6), waterLevel(ps) - 0.65);
+          const size = 1.4 + rand() * 1.5;
+          const bm = new Matrix4()
+            .makeRotationFromEuler(new Euler((rand() - 0.5) * 0.35, k * 1.4 + side, -side * (0.28 + rand() * 0.25)))
+            .scale(new Vector3(size * 1.24, size * 0.88, size * 1.24));
+          bm.setPosition(center);
+          this.cliffTransforms.push({ m: bm, c: new Color("#646970") });
         }
       }
       for(let i=0;i<13;i++) {
@@ -937,17 +1095,48 @@ export class Landmarks {
     }
     at(new CylinderGeometry(1.75, 1.75, 0.3, 12), "#2d2b2b", 17.6);
     at(new ConeGeometry(1.8, 1.6, 12), "#8e2b24", 18.6);
-    // Faceted granite coastal cliff buttresses around the headland
+    // Unified, deeply embedded coastal granite crag clusters wrapping the headland cliff skirt
     const cliffRng = rng(881);
-    for (let k = 0; k < 28; k++) {
-      const cs = s - 34 + (68 * k) / 27 + (cliffRng() - 0.5) * 3;
-      const cv = v - 22 + (k % 5) * 4.5 + (cliffRng() - 0.5) * 4;
-      const hRock = heightAt(cs, cv);
-      const sz = 2.8 + cliffRng() * 4.2;
-      const cr = worldPoint(cs, cv, hRock - 0.6);
-      const b = rockGeometry().rotateY(cliffRng() * Math.PI * 2).scale(sz * 1.25, sz * 1.45, sz * 1.15);
-      solid.push(paint(b.translate(cr.x, cr.y, cr.z), k % 3 ? "#51555e" : "#64676e"));
-    }
+    const slopeQ = new Quaternion();
+    const tiltQ = new Quaternion();
+    const slopeNorm = new Vector3();
+    const placeCrag = (cs: number, cv: number, sz: number, embedFrac: number, shadeHex: string) => {
+      const h0 = heightAt(cs, cv);
+      const f = frameAt(cs);
+      const dhds = (heightAt(cs + 1.5, cv) - heightAt(cs - 1.5, cv)) / 3.0;
+      const dhdv = (heightAt(cs, cv + 1.5) - heightAt(cs, cv - 1.5)) / 3.0;
+      slopeNorm.set(-f.tx * dhds - f.rx * dhdv, 1.0, -f.tz * dhds - f.rz * dhdv).normalize();
+      // Blend toward terrain slope normal so boulders hug the steep headland face instead of floating like flat shelves
+      const hugNorm = new Vector3(0, 1, 0).lerp(slopeNorm, 0.72).normalize();
+      slopeQ.setFromUnitVectors(UP, hugNorm);
+      tiltQ.setFromEuler(new Euler((cliffRng() - 0.5) * 0.42, cliffRng() * Math.PI * 2, (cliffRng() - 0.5) * 0.42));
+      slopeQ.multiply(tiltQ);
+      const sx = sz * (1.22 + cliffRng() * 0.28);
+      const sy = sz * (0.94 + cliffRng() * 0.34);
+      const szz = sz * (1.18 + cliffRng() * 0.28);
+      const cr = worldPoint(cs, cv, h0 - sy * embedFrac);
+      const cm2 = new Matrix4().compose(cr, slopeQ, new Vector3(sx, sy, szz));
+      this.cliffTransforms.push({ m: cm2, c: new Color(shadeHex) });
+    };
+    const granitePalette = ["#444952", "#4c515a", "#555a63", "#3e434b", "#5c616a"];
+    // 18 clustered anchor stations along lower shoreline skirt, mid cliff wall, and upper headland rim
+    const cliffBands: [number, number, number, number, number][] = [
+      // [sOffset, vOffset, baseSize, embedFrac, clusterCount]
+      [-32, -26, 3.6, 0.52, 2], [-25, -24, 4.2, 0.56, 3], [-18, -22, 4.4, 0.58, 3], [-10, -21, 4.5, 0.58, 3],
+      [-2, -21, 4.6, 0.58, 3], [6, -21, 4.5, 0.58, 3], [14, -22, 4.3, 0.56, 3], [22, -24, 3.8, 0.54, 2],
+      [-28, -14, 3.9, 0.60, 2], [-19, -12, 4.3, 0.62, 3], [-10, -10, 4.5, 0.64, 3], [0, -10, 4.4, 0.64, 3],
+      [10, -11, 4.2, 0.62, 3], [20, -14, 3.8, 0.58, 2],
+      [-16, -2, 3.5, 0.66, 2], [-6, 0, 3.6, 0.68, 2], [4, -1, 3.5, 0.66, 2], [14, -3, 3.3, 0.64, 2],
+    ];
+    cliffBands.forEach(([ds, dv, baseSz, embed, count], bi) => {
+      for (let c = 0; c < count; c++) {
+        const cs = s + ds + (c - (count - 1) * 0.5) * 3.8 + (cliffRng() - 0.5) * 2.2;
+        const cv = v + dv + (cliffRng() - 0.5) * 4.4;
+        const sz = baseSz * (0.82 + cliffRng() * 0.36);
+        const shade = granitePalette[(bi + c) % granitePalette.length];
+        placeCrag(cs, cv, sz, embed, shade);
+      }
+    });
     // Detailed Blender keeper's cottage
     L.makeRotationY(0.18).setPosition(5.8, -0.2, 2.8);
     const cm = L.clone().premultiply(M);
@@ -1191,6 +1380,7 @@ export class Landmarks {
     this.disposed = true;
     this.pauseAll();
     this.craftTex?.dispose();
+    this.craftPbrTex?.dispose();
     this.instancedMat.dispose();
     for (const sc of this.screens) {
       sc.video?.removeAttribute("src");

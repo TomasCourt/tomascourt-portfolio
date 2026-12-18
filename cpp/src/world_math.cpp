@@ -542,7 +542,7 @@ const ScatterDesc& build_scatter(bool quality_high, double s_min, double s_max_b
     RiverFrame f = frame_at(s);
     double x = f.x + f.rx * v;
     double z = f.z + f.rz * v;
-    double sink = (key_id == 5) ? (0.46 + slope * 0.36) : (0.65 + slope * 0.48);
+    double sink = (key_id == 5) ? (0.52 + slope * 0.48) : (0.65 + slope * 0.48);
     Vec3 rot{0.0f, 0.0f, 0.0f};
     if (key_id == 5) {
       rot.x = static_cast<float>(r.next() * 0.6);
@@ -578,13 +578,50 @@ const ScatterDesc& build_scatter(bool quality_high, double s_min, double s_max_b
     }
   };
 
-  int attempts = static_cast<int>(std::llround(9200.0 * scale * (s_max_band - s_min) / (2880.0 - S_MIN - 30.0)));
+  auto can_place_tree = [&](double ts, double tv, double& out_h, double& out_slope, double& out_snow, double& out_andes) -> bool {
+    double tr_w = half_width(ts);
+    if (ts > 560.0 && std::fabs(tv) < tr_w + 8.0 + (ts > 1700.0 ? 6.0 : 0.0)) return false;
+    if (ts > -95.0 && ts < 150.0 && std::fabs(tv) < tr_w + 15.0) return false;
+    if (in_zone(ts, tv, 3.0)) return false;
+    out_h = height_at(ts, tv);
+    double twl = water_level(ts);
+    if (out_h - twl < 0.9 || out_h < 1.2) return false;
+    if (out_h - twl > 58.0) return false;
+    out_slope = slope_at(ts, tv, out_h);
+    if (out_slope > 0.69) return false;
+    out_snow = smoothstep_d(320.0, 360.0, out_h);
+    if (out_snow > 0.25) return false;
+    out_andes = 1.0 - smoothstep_d(420.0, 760.0, ts);
+    return true;
+  };
+
+  auto emit_tree = [&](double ts, double tv, double th, double tslope, double tandes, double size_mul) {
+    double tabove = th - water_level(ts);
+    bool use_pine = tandes > 0.58 ? r.next() < 0.96 : (tandes > 0.35 || tabove > 35.0) ? r.next() < 0.82 : r.next() < 0.35;
+    if (use_pine) {
+      float hv = static_cast<float>(0.3 + r.next() * 0.06);
+      float sv = static_cast<float>(0.35 + r.next() * 0.2);
+      float lv = static_cast<float>(0.45 + r.next() * 0.2);
+      Vec3 c = set_hsl(hv, sv, lv) * 1.6f;
+      int id = (tandes > 0.62 && r.next() < 0.28) ? 1 : 0;  // araucaria : pines
+      place(id, ts, tv, th, (0.72 + r.next() * 0.72) * size_mul, c, tslope);
+    } else {
+      float hv = static_cast<float>(0.18 + r.next() * 0.12);
+      float sv = static_cast<float>(0.45 + r.next() * 0.2);
+      float lv = static_cast<float>(0.42 + r.next() * 0.18);
+      Vec3 c = set_hsl(hv, sv, lv) * 1.6f;
+      int id = (tabove < 4.0 && ts < 1650.0) ? 3 : (r.next() < 0.5 ? 4 : 2);  // poplar : peumo : leafy
+      place(id, ts, tv, th, (0.68 + r.next() * 0.68) * size_mul, c, tslope);
+    }
+  };
+
+  int attempts = static_cast<int>(std::llround(7400.0 * scale * (s_max_band - s_min) / (2880.0 - S_MIN - 30.0)));
   for (int k = 0; k < attempts; ++k) {
     double s = s_min + r.next() * (s_max_band - s_min);
     double r_w = half_width(s);
     double side = r.next() < 0.5 ? -1.0 : 1.0;
     double max_reach = s > 560.0 ? std::min(115.0, kHalfSpan - r_w - 10.0) : kHalfSpan - r_w - 8.0;
-    double v = side * (r_w + 1.5 + std::pow(r.next(), 2.25) * max_reach);
+    double v = side * (r_w + 1.5 + std::pow(r.next(), 2.15) * max_reach);
     double h = height_at(s, v);
     double wl = water_level(s);
     double above = h - wl;
@@ -597,41 +634,115 @@ const ScatterDesc& build_scatter(bool quality_high, double s_min, double s_max_b
     RiverFrame f = frame_at(s);
     double x = f.x + f.rx * v;
     double z = f.z + f.rz * v;
-    double forest = fbm(x * 0.006 + 2.1, z * 0.006 - 7.7, 3);
+    double stand = fbm(x * 0.0115 + 2.1, z * 0.0115 - 7.7, 3);
+    double clump = fbm(x * 0.032 - 4.7, z * 0.032 + 5.3, 2);
     double snow = smoothstep_d(320.0, 360.0, h);
     double andes = 1.0 - smoothstep_d(420.0, 760.0, s);
     double roll = r.next();
 
-    if (roll < 0.14 + andes * 0.25 + smoothstep_d(0.6, 1.0, slope) * 0.3) {
+    if (snow <= 0.08 && above <= 44.0 && slope <= 0.64 && h <= 300.0 &&
+        roll < 0.14 + andes * 0.22 + smoothstep_d(0.28, 0.58, slope) * 0.18) {
       bool near = above < 6.0;
-      double size = 0.5 + r.next() * (near ? 1.6 : 2.6) + andes * r.next() * 2.0;
+      double size = 0.5 + r.next() * (near ? 1.6 : 2.6) + andes * r.next() * 1.6;
       float h_val = static_cast<float>(0.07 + r.next() * 0.03);
       float s_val = static_cast<float>(0.08 + andes * 0.12);
       float l_val = static_cast<float>(0.42 + r.next() * 0.16);
       place(5, s, v, h, size, set_hsl(h_val, s_val, l_val), slope);
       continue;
     }
-    if (snow > 0.5 || slope > 0.69) continue;
-    double riparian = 0.28 * (1.0 - smoothstep_d(4.0, 34.0, above));
-    double ridge_clear = 0.26 * smoothstep_d(26.0, 70.0, above);
-    double keep = smoothstep_d(0.02, 0.35, forest + riparian - ridge_clear);
+    if (snow > 0.25 || slope > 0.69 || above > 58.0) continue;
+
+    double gallery_mod = fbm(s * 0.013 + 1.9, side * 2.3, 2);
+    double riparian = (0.34 + 0.20 * gallery_mod) * (1.0 - smoothstep_d(2.5, 22.0, above));
+    double ridge_clear = 0.32 * smoothstep_d(24.0, 66.0, above);
+    double grove_score = stand * 0.85 + clump * 0.36 + riparian - ridge_clear;
+    double keep = smoothstep_d(0.14, 0.34, grove_score);
     if (r.next() > keep) continue;
 
-    bool use_pine = andes > 0.58 ? r.next() < 0.96 : (andes > 0.35 || above > 35.0) ? r.next() < 0.82 : r.next() < 0.35;
-    if (use_pine) {
-      float hv = static_cast<float>(0.3 + r.next() * 0.06);
-      float sv = static_cast<float>(0.35 + r.next() * 0.2);
-      float lv = static_cast<float>(0.45 + r.next() * 0.2);
-      Vec3 c = set_hsl(hv, sv, lv) * 1.6f;
-      int id = (andes > 0.62 && r.next() < 0.28) ? 1 : 0;  // araucaria : pines
-      place(id, s, v, h, 0.75 + r.next() * 0.75, c, slope);
-    } else {
-      float hv = static_cast<float>(0.18 + r.next() * 0.12);
-      float sv = static_cast<float>(0.45 + r.next() * 0.2);
-      float lv = static_cast<float>(0.42 + r.next() * 0.18);
-      Vec3 c = set_hsl(hv, sv, lv) * 1.6f;
-      int id = (above < 4.0 && s < 1650.0) ? 3 : (r.next() < 0.5 ? 4 : 2);  // poplar : peumo : leafy
-      place(id, s, v, h, 0.7 + r.next() * 0.7, c, slope);
+    emit_tree(s, v, h, slope, andes, 0.94 + r.next() * 0.32);
+
+    // Coherent grove cluster companions around the stand seed (with understory shrubs/grass at margins)
+    int buddies = quality_high ? (1 + static_cast<int>(r.next() * 2.6)) : (r.next() < 0.7 ? 1 : 0);
+    for (int b = 0; b < buddies; ++b) {
+      double ang = r.next() * TAU_F;
+      double rad = 2.4 + r.next() * 5.8;
+      double cs = s + std::cos(ang) * rad;
+      double cv = v + std::sin(ang) * rad;
+      if (cs < s_min || cs >= s_max_band) continue;
+      double ch, cslope, csnow, candes;
+      if (!can_place_tree(cs, cv, ch, cslope, csnow, candes)) continue;
+      emit_tree(cs, cv, ch, cslope, candes, 0.66 + r.next() * 0.36);
+    }
+    if (keep < 0.72 && r.next() < 0.45) {
+      double us = s + (r.next() - 0.5) * 4.5;
+      double uv = v + (r.next() - 0.5) * 4.5;
+      if (us >= s_min && us < s_max_band && !in_zone(us, uv, 2.0)) {
+        double uh = height_at(us, uv);
+        if (uh - water_level(us) > 0.8 && slope_at(us, uv, uh) < 0.65) {
+          float sc = static_cast<float>(0.78 + r.next() * 0.40);
+          place(r.next() < 0.55 ? 6 : 8, us, uv, uh, 0.62 + r.next() * 0.68, {sc, sc, sc});
+        }
+      }
+    }
+  }
+
+  // Coherent riparian gallery stands framing bends along the middle/lower river
+  for (double s = std::max(140.0, s_min); s < std::min(2620.0, s_max_band); s += (14.0 + r.next() * 14.0) / scale) {
+    double side = r.next() < 0.5 ? -1.0 : 1.0;
+    if (fbm(s * 0.013 + 1.9, side * 2.3, 2) < 0.04) continue;
+    int stand_n = quality_high ? (3 + static_cast<int>(r.next() * 4.0)) : (2 + static_cast<int>(r.next() * 2.0));
+    for (int k = 0; k < stand_n; ++k) {
+      double ts = s + (r.next() - 0.5) * 11.0;
+      if (ts < s_min || ts >= s_max_band) continue;
+      double tv = side * (half_width(ts) + 8.5 + r.next() * 13.5);
+      double th, tslope, tsnow, tandes;
+      if (!can_place_tree(ts, tv, th, tslope, tsnow, tandes)) continue;
+      if (tslope > 0.52) continue;
+      emit_tree(ts, tv, th, tslope, tandes, 0.78 + r.next() * 0.42);
+      if (k % 2 == 0) {
+        double us = ts + (r.next() - 0.5) * 3.0;
+        double uv = tv - side * (1.2 + r.next() * 2.4);
+        if (us >= s_min && us < s_max_band && !in_zone(us, uv, 1.5)) {
+          double uh = height_at(us, uv);
+          if (uh - water_level(us) > 0.4 && slope_at(us, uv, uh) < 0.55) {
+            float sc = static_cast<float>(0.76 + r.next() * 0.36);
+            place(r.next() < 0.5 ? 6 : 8, us, uv, uh, 0.55 + r.next() * 0.65, {sc, sc, sc});
+          }
+        }
+      }
+    }
+  }
+
+  // Richer shrub & grass clusters framing village, station, and cinema margins
+  for (const auto& zn : g_zones) {
+    if (zn.r > 36.0) continue;
+    if (zn.s + zn.r + 12.0 < s_min || zn.s - zn.r - 12.0 >= s_max_band) continue;
+    int margin_clusters = std::max(4, static_cast<int>(std::llround(16.0 * scale)));
+    for (int m = 0; m < margin_clusters; ++m) {
+      double ang = (2.0 * PI_D * m) / static_cast<double>(margin_clusters) + (r.next() - 0.5) * 0.45;
+      double rad = zn.r + 0.6 + r.next() * 7.2;
+      double cs = zn.s + std::cos(ang) * rad;
+      double cv = zn.v + std::sin(ang) * rad;
+      if (cs < s_min || cs >= s_max_band) continue;
+      if (std::fabs(cv) < half_width(cs) + 2.0) continue;
+      // Leave the pier & walkway front corridor clear
+      if (std::fabs(cs - zn.s) < 5.5 && std::fabs(cv) < std::fabs(zn.v)) continue;
+      if (in_zone(cs, cv, 0.25)) continue;
+      double ch = height_at(cs, cv);
+      if (ch - water_level(cs) < 0.65 || slope_at(cs, cv, ch) > 0.62) continue;
+      int sub = quality_high ? (2 + static_cast<int>(r.next() * 3.0)) : 2;
+      for (int j = 0; j < sub; ++j) {
+        double ds = cs + (r.next() - 0.5) * 2.8;
+        double dv = cv + (r.next() - 0.5) * 2.8;
+        if (ds < s_min || ds >= s_max_band) continue;
+        if (std::fabs(dv) < half_width(ds) + 1.6 || in_zone(ds, dv, 0.15)) continue;
+        double dh = height_at(ds, dv);
+        if (dh - water_level(ds) < 0.5 || slope_at(ds, dv, dh) > 0.65) continue;
+        int id = (j == 0 && r.next() < 0.72) ? 6 : (j == 1 && r.next() < 0.18 ? 5 : 8);
+        float sc = static_cast<float>(0.76 + r.next() * 0.42);
+        double sz = (id == 5) ? (0.36 + r.next() * 0.42) : (0.64 + r.next() * 0.78);
+        place(id, ds, dv, dh, sz, {sc, sc, sc});
+      }
     }
   }
 

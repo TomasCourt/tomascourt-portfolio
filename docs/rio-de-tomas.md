@@ -165,6 +165,15 @@ Para probar una metodología nativa tipo `.werkkzeug` / `manifold-3d` / `cesium-
 | Telemetría escritorio (`1440×900`) | `#top`: `35` calls, `~345k` tri; `#job-tecton`: `80` calls, `666k` tri | `#top`: `37` calls, `377k` tri, `144 fps` (`p95 7 ms`); `#job-tecton`: `80` calls, `705k` tri; `3D 1053 ms`; `0` errores |
 | Telemetría móvil (`390×844`, `#job-didactate`) | `47` calls, `502k` tri, `DPR 1.0`, `0 px` overflow | `46` calls, `524k` tri, `DPR 1.0`, `25 fps`, `3D 1762 ms`, `0 px` overflow, `0` errores |
 
+## Rama de fotorrealismo PBR (`feat/photoreal-fab-pbr`)
+
+Sobre `exp/cpp-wasm-assets`, esta rama sustituye los mapas planos y mallas simples por materiales PBR de Quixel Megascans, iluminación basada en imagen (IBL) y follaje horneado en Cycles:
+
+- **Atlas PBR Quixel Megascans (`scripts/build_pbr_atlases.py`)**: terreno (`river-ground.jpg` `435.934` B + `river-ground-pbr.webp` `314.372` B) con detalle triplanar micro/macro hasta `1.450 m` y roca andina en pendientes pronunciadas; arquitectura y muelles (`river-craft.webp` `226.248` B + `river-craft-pbr.webp` `100.924` B) con relieve normal hasta `340 m`, ventanales reflectantes (`roughness 0,12`, `metalness 0,58`), cúpula de pizarra en `Didáctate` y bordes de mampostería en aldeas.
+- **Escaneos fotogramétricos y botánica Cycles (`scripts/bake_fab_scans.py` + `src/scene/scanPack.ts`)**: `river-scans.bin` (`334.370` B, 22 mallas), `river-scans.webp` (`588.228` B), `river-scans-pbr.webp` (`399.202` B), `river-leaves.webp` (`139.178` B) y `river-silhouettes.webp` (`101.164` B) con dilatación por media vecina, corrección de normales `DoubleSide` y anclaje profundo en pendiente.
+- **IBL procedimental y costa en C++/Wasm (`src/scene/ibl.ts`, `public/wasm/river_assets.wasm` `159.838` B)**: mapas cúbicos PMREM precalculados por hora del día, agua con desvanecimiento suave en el nacimiento y espuma de rompientes orgánica, acantilados costeros de granito agrupados e inclinados en el faro, y rodales FBM ribereños coherentes con matorral perimetral en aldeas.
+- **Métricas verificadas en compilación de producción (`npm run test:river` + Edge D3D11 headless)**: `0` errores de consola, `27–77` llamadas de dibujado, `69–75 fps` pico en escritorio (`1440×900`, Intel UHD Graphics) y `109 fps` en móvil (`390×844`, `DPR 1,25`) con `0 px` de desborde horizontal.
+
 ## Evidencia y límites
 
 - Node `24.24.0`, Zig `0.14.0`, Astro `7.4.14` y Three.js `0.187.0`. La compilación estática genera `/` y `/en/` separando `three-vendor` (`577,8 KB` crudo / `140,7 KB` gzip), `terrain.worker` (`147,8 KB` crudo / `39,8 KB` gzip), `main` (`82,8 KB` crudo / `30,8 KB` gzip) y `river_assets.wasm` (`144,8 KB` crudo / `56,1 KB` gzip). Los atlas siguen en `river-craft.webp` (`103 kB`), `river-silhouettes.webp` (`91 kB`), `river-leaves.webp` (`624 kB`) y `river-ground.jpg` (`392 kB`).

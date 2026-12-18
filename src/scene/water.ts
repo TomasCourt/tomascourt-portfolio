@@ -14,7 +14,7 @@ import {
 } from "three";
 import type { Atmosphere } from "./atmosphere";
 import { clamp, smoothstep } from "./math";
-import { frameAt, halfWidth, S_MAX, waterLevel } from "./river";
+import { frameAt, halfWidth, S_MAX, WATERFALLS, waterLevel } from "./river";
 import type { Quality } from "./terrain";
 
 export const MAX_WATER_LIGHTS = 8;
@@ -23,11 +23,18 @@ const vertex = /* glsl */ `
   attribute vec3 aFlow;   // xz direction, speed
   attribute float aEdge;  // 0 centre .. 1 bank
   attribute float aFoam;  // white water on falls and rapids
+  attribute float aCanyon; // 1 in upper canyon (s < 240) .. 0 downstream
+  attribute float aHead;  // 0 at spring head (s = -12) .. 1 downstream
+  attribute float aSea;   // 1 on open ocean, 0 on river
   uniform float uTime;
   varying vec3 vWorld;
   varying vec3 vFlow;
   varying float vEdge;
   varying float vFoam;
+  varying float vCanyon;
+  varying float vHead;
+  varying float vSea;
+  varying vec3 vSurfN;
   vec3 swellAt(vec2 p, vec2 dir, float k, float amp, float speed) {
     float phase = dot(p,dir)*k - speed*uTime;
     return vec3(dir.x*0.42*cos(phase),sin(phase),dir.y*0.42*cos(phase))*amp;
@@ -43,6 +50,10 @@ const vertex = /* glsl */ `
     vFlow = aFlow;
     vEdge = aEdge;
     vFoam = aFoam;
+    vCanyon = aCanyon;
+    vHead = aHead;
+    vSea = aSea;
+    vSurfN = normal;
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
 `;
@@ -66,6 +77,10 @@ const fragment = /* glsl */ `
   varying vec3 vFlow;
   varying float vEdge;
   varying float vFoam;
+  varying float vCanyon;
+  varying float vHead;
+  varying float vSea;
+  varying vec3 vSurfN;
 
   uniform sampler2D uRipples;
   uniform int uCount;
@@ -78,6 +93,15 @@ const fragment = /* glsl */ `
   uniform vec2 uShore;
 
   void main() {
+    vec3 toCam = cameraPosition - vWorld;
+    float dist = length(toCam);
+    if (vSea > 0.5 && dist >= uFogFar) {
+      gl_FragColor = vec4(uFogColor, 1.0);
+      #include <tonemapping_fragment>
+      #include <colorspace_fragment>
+      return;
+    }
+
     vec2 p = vWorld.xz;
     vec2 off = vFlow.xy * uTime * vFlow.z;
     vec2 drift = vec2(uTime * 0.07, uTime * 0.045);
@@ -85,17 +109,27 @@ const fragment = /* glsl */ `
     vec4 b = texture2D(uRipples, (mat2(0.8, -0.6, 0.6, 0.8) * (p - off * 0.72) + drift) * 0.105);
     vec4 swell = texture2D(uRipples, (p + drift * 3.0) * 0.014);
     vec2 g = (a.xy - 0.5) * 0.24 + (b.xy - 0.5) * 0.115 + (swell.xy - 0.5) * 0.28;
-    vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
-    vec3 toCam = cameraPosition - vWorld;
-    float dist = length(toCam);
-    vec3 V = toCam / dist;
-    // flatten the normals with distance to avoid shimmering
-    N = normalize(mix(N, vec3(0.0, 1.0, 0.0), smoothstep(80.0, 420.0, dist)));
+    vec3 baseN = normalize(vSurfN);
+    vec3 N = normalize(baseN + vec3(-g.x, 0.0, -g.y));
+    vec3 V = toCam / max(dist, 0.001);
+    // Gradually soften high-frequency ripples with distance while preserving gentle canyon shimmer
+    N = normalize(mix(N, baseN, smoothstep(95.0, 520.0, dist) * 0.72));
 
-    float fres = 0.06 + 0.9 * pow(1.0 - max(dot(N, V), 0.0), 4.0);
+    float oneMinusNV = 1.0 - max(dot(N, V), 0.0);
+    float fres2 = oneMinusNV * oneMinusNV;
+    float fres = 0.06 + 0.86 * (fres2 * fres2);
     vec3 R = reflect(-V, N);
     vec3 sky = mix(uHorizon, uZenith, smoothstep(0.0, 0.55, R.y));
-    vec3 base = mix(uDeep, uShallow, smoothstep(0.15, 1.0, vEdge)) * uAmbient;
+    // Narrow upper canyon walls shadow low-horizon reflections into rich alpine emerald-slate
+    if (vCanyon > 0.005) {
+      vec3 canyonSky = mix(uDeep * (uAmbient * 0.95 + 0.16), uZenith * 0.78, smoothstep(0.05, 0.62, R.y));
+      sky = mix(sky, canyonSky, vCanyon * 0.46 * (1.0 - smoothstep(0.22, 0.72, R.y)));
+    }
+
+    float shallows = smoothstep(0.45, 0.96, vEdge);
+    vec3 deepWater = uDeep * uAmbient;
+    vec3 shallowWater = uShallow * (uAmbient * 0.88 + 0.08);
+    vec3 base = mix(deepWater, shallowWater, shallows * 0.65);
     vec3 col = mix(base, sky, fres);
 
     // Project only nearby silhouettes. The river slopes, so fade distant samples.
@@ -107,46 +141,99 @@ const fragment = /* glsl */ `
         col = mix(col, reflected.rgb, reflected.a * uReflect * (0.24 + 0.55*fres) * (1.0-smoothstep(65.0,145.0,dist)));
       }
     }
-    float sd = max(dot(R, uLightDir), 0.0);
-    col += uLightColor * uLightI * (pow(sd, 260.0) * 2.4 + pow(sd, 22.0) * 0.06);
+    // Tame dawn low-angle specular blowout in the upper canyon so cascades shimmer naturally
+    if (uLightI > 0.01) {
+      float sd = max(dot(R, uLightDir), 0.0);
+      if (sd > 0.45) {
+        float lowAngle = smoothstep(0.04, 0.36, uLightDir.y);
+        float specPower = mix(88.0, 210.0, lowAngle) * (1.0 - 0.35 * vFoam);
+        float specGain = mix(0.26, 1.05, lowAngle) * (1.0 - 0.60 * vCanyon * (1.0 - lowAngle)) * (1.0 - 0.68 * vFoam);
+        col += uLightColor * uLightI * (pow(sd, specPower) * specGain + pow(sd, 18.0) * 0.04);
+      }
+    }
 
-    // lamps and lanterns reflected as soft streaks
+    // lamps and lanterns reflected as soft streaks (lean dot-threshold avoids expensive pow)
     for (int i = 0; i < ${MAX_WATER_LIGHTS}; i++) {
       if (i >= uCount) break;
       vec4 L = uLights[i];
       if (L.w <= 0.0) continue;
       vec3 toL = L.xyz - vWorld;
-      float dl = length(toL);
-      float r = max(dot(R, toL / dl), 0.0);
-      float streak = pow(r, 40.0) * 1.6 + pow(r, 400.0) * 3.0;
-      col += uLightCols[i] * L.w * streak / (1.0 + dl * dl * 0.0012);
+      float dl2 = dot(toL, toL);
+      if (dl2 > 36000.0) continue;
+      float r = max(dot(R, toL * inversesqrt(max(dl2, 0.01))), 0.0);
+      if (r > 0.68) {
+        float r2 = r * r;
+        float r4 = r2 * r2;
+        float r8 = r4 * r4;
+        float r40 = r8 * r8 * r8 * r8 * r8;
+        float streak = r40 * 1.45 + pow(r, 380.0) * 2.5;
+        col += uLightCols[i] * L.w * streak / (1.0 + dl2 * 0.0012);
+      }
     }
 
     float n = a.z * 0.48 + b.w * 0.52;
-    float shallows = smoothstep(0.48, 0.98, vEdge);
-    float caustic = pow(max(0.0, 1.0 - abs(a.w - b.z) * 4.5), 3.0);
-    col += vec3(0.16, 0.32, 0.26) * caustic * shallows * uLightI * (1.0 - fres);
-    col = mix(col, uShallow * uAmbient, shallows * 0.28);
-    float edgeFoam = smoothstep(0.9, 1.045, vEdge + (n - 0.5) * 0.3) * 0.55;
-    float fallFoam = vFoam * smoothstep(0.2, 0.7, n + vFoam * 0.35);
-    vec2 local = p - uBoat;
-    float along = dot(local,uAxis);
-    float across = abs(dot(local,vec2(-uAxis.y,uAxis.x)));
-    float wake = (1.0-smoothstep(0.08,0.56,abs(across - 0.86 - abs(along)*0.21 + (n-0.5)*0.63)))
-      * (1.0-smoothstep(2.0,14.0,abs(along))) * uWake;
-    float shore = length(p-uShore);
-    float breaker1 = 1.0 - smoothstep(0.4, 2.2, abs(shore - 44.0 - 2.4 * sin(uTime * 0.9) - n * 4.5));
-    float breaker2 = (1.0 - smoothstep(0.5, 2.6, abs(shore - 61.0 - 2.2 * sin(uTime * 0.9 + 1.8) - n * 5.0))) * 0.62;
-    float breaker = max(breaker1, breaker2);
-    float depth = (1.0-smoothstep(0.18,1.0,vEdge))*(1.0-fres);
-    col *= 1.0 - depth * 0.14;
-    float foam = clamp(max(edgeFoam,fallFoam) + (wake*0.48+breaker*0.77)*n,0.0,1.0);
-    vec3 foamCol = vec3(0.93, 0.96, 0.98) * (uAmbient * 0.9 + 0.1);
-    col = mix(col, foamCol, foam * 0.85);
+    if (shallows > 0.005) {
+      if (uLightI > 0.01) {
+        float caustic = pow(max(0.0, 1.0 - abs(a.w - b.z) * 4.5), 3.0);
+        col += vec3(0.14, 0.30, 0.25) * caustic * shallows * uLightI * (1.0 - fres);
+      }
+      col = mix(col, shallowWater, shallows * 0.30 * (1.0 - fres * 0.5));
+    }
+
+    // Soft lacy shoreline foam + feathered cascade/plunge-pool whitewater
+    float edgeFoam = 0.0;
+    if (vEdge > 0.62) {
+      float flowFoamScale = mix(0.24, 0.62, clamp((vFlow.z - 0.6) / 3.0, 0.0, 1.0));
+      float shoreMask = smoothstep(0.84, 0.98, vEdge + (n - 0.5) * 0.24) * (1.0 - smoothstep(1.06, 1.18, vEdge));
+      edgeFoam = shoreMask * smoothstep(0.32, 0.78, n + 0.18 * b.w) * flowFoamScale;
+    }
+    float fallFoam = vFoam > 0.005 ? vFoam * smoothstep(0.18, 0.74, n * 0.85 + b.w * 0.25 + vFoam * 0.32) : 0.0;
+
+    float wake = 0.0;
+    if (uWake > 0.005) {
+      vec2 local = p - uBoat;
+      float along = dot(local, uAxis);
+      float across = abs(dot(local, vec2(-uAxis.y, uAxis.x)));
+      wake = (1.0 - smoothstep(0.08, 0.56, abs(across - 0.86 - abs(along) * 0.21 + (n - 0.5) * 0.63)))
+        * (1.0 - smoothstep(2.0, 14.0, abs(along))) * uWake;
+    }
+    // Organic patchy surf waves near the coastal headland (only computed within 90 m of uShore)
+    float breaker = 0.0;
+    vec2 toShore = p - uShore;
+    float shoreDist2 = dot(toShore, toShore);
+    if (shoreDist2 < 8100.0) {
+      float shoreAngle = atan(toShore.y, toShore.x);
+      float surfWarp = (swell.z - 0.5) * 14.0 + (a.z - 0.5) * 6.5 + sin(shoreAngle * 3.0 + uTime * 0.35) * 3.2;
+      float shore = sqrt(shoreDist2) + surfWarp;
+      float surfPatch1 = smoothstep(0.24, 0.74, swell.w * 0.55 + a.z * 0.45);
+      float surfPatch2 = smoothstep(0.28, 0.78, b.w * 0.5 + swell.z * 0.5);
+      float b1 = (1.0 - smoothstep(-1.4, 3.8, abs(shore - 44.0 - 2.4 * sin(uTime * 0.9)))) * surfPatch1;
+      float b2 = (1.0 - smoothstep(-1.6, 4.4, abs(shore - 61.0 - 2.2 * sin(uTime * 0.9 + 1.8)))) * 0.58 * surfPatch2;
+      breaker = max(b1, b2) * 0.50;
+    }
+    float depth = (1.0-smoothstep(0.18, 0.96, vEdge))*(1.0-fres);
+    col *= 1.0 - depth * 0.16;
+
+    float springFoam = (vHead > 0.005 && vHead < 0.995)
+      ? (1.0 - vSea) * smoothstep(0.0, 0.35, vHead) * (1.0 - smoothstep(0.45, 1.0, vHead)) * smoothstep(0.24, 0.76, n) * 0.45
+      : 0.0;
+    float foam = clamp(max(edgeFoam, max(fallFoam, springFoam)) + wake * 0.48 * n + breaker * (0.45 + 0.55 * n), 0.0, 1.0);
+    if (foam > 0.002) {
+      vec3 foamCol = mix(vec3(0.88, 0.93, 0.96) * (uAmbient * 0.82 + 0.10), uLightColor * 0.92, 0.16 * clamp(uLightI, 0.0, 1.0));
+      col = mix(col, foamCol, foam * 0.84);
+    }
+
+    // Smooth shoreline & spring-head alpha blending so meltwater dissolves seamlessly into the pool
+    float alpha = 1.0;
+    if (vSea < 0.5) {
+      float headFade = smoothstep(0.02, 0.55, vHead + (n - 0.5) * 0.14);
+      float shoreAlpha = 1.0 - smoothstep(0.68, 1.12, vEdge + (n - 0.5) * 0.12);
+      alpha = clamp(max(shoreAlpha, max(edgeFoam * 0.75, max(fallFoam * 0.92, springFoam))), 0.0, 1.0) * headFade;
+    }
 
     float fog = smoothstep(uFogNear, uFogFar, dist);
     col = mix(col, uFogColor, fog);
-    gl_FragColor = vec4(col, 1.0);
+    gl_FragColor = vec4(col, alpha);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -183,6 +270,8 @@ export function createWaterMaterial() {
   return new ShaderMaterial({
     vertexShader: vertex,
     fragmentShader: fragment,
+    transparent: true,
+    depthWrite: true,
     uniforms: {
       uTime: { value: 0 },
       uBoat: { value: new Vector2() }, uAxis: { value: new Vector2() }, uWake: { value: 0 },
@@ -212,7 +301,7 @@ export function updateWaterMaterial(m: ShaderMaterial, a: Atmosphere, time: numb
   u.uTime.value = time;
   u.uLightDir.value.copy(a.lightDir);
   u.uLightColor.value.copy(a.lightColor);
-  u.uLightI.value = Math.min(1.4, a.lightI * 0.5);
+  u.uLightI.value = Math.min(1.15, a.lightI * 0.42);
   u.uZenith.value.copy(a.zenith);
   u.uHorizon.value.copy(a.horizon);
   u.uDeep.value.copy(a.deep);
@@ -220,40 +309,68 @@ export function updateWaterMaterial(m: ShaderMaterial, a: Atmosphere, time: numb
   u.uFogColor.value.copy(a.fog);
   u.uFogNear.value = a.fogNear;
   u.uFogFar.value = a.fogFar;
-  u.uAmbient.value = 0.35 + 0.65 * (1 - a.night);
+  u.uAmbient.value = 0.36 + 0.64 * (1 - a.night);
 }
 
-export const WATER_START = -6;
+export const WATER_START = -12;
 const WATER_END = 3000;
 
 export function buildRiver(material: ShaderMaterial, quality: Quality): Mesh {
   const stepS = quality === "low" ? 3.5 : 2.2;
   const across = 12;
   const rows = Math.ceil((WATER_END - WATER_START) / stepS) + 1;
-  const pos = new Float32Array(rows * (across + 1) * 3);
-  const flow = new Float32Array(rows * (across + 1) * 3);
-  const edge = new Float32Array(rows * (across + 1));
-  const foam = new Float32Array(rows * (across + 1));
+  const verts = rows * (across + 1);
+  const pos = new Float32Array(verts * 3);
+  const norm = new Float32Array(verts * 3);
+  const flow = new Float32Array(verts * 3);
+  const edge = new Float32Array(verts);
+  const foam = new Float32Array(verts);
+  const canyon = new Float32Array(verts);
+  const head = new Float32Array(verts);
+  const sea = new Float32Array(verts);
   for (let r = 0; r < rows; r++) {
     const s = Math.min(WATER_END, WATER_START + r * stepS);
     const f = frameAt(s);
     const W = waterLevel(s);
-    const R = Math.max(0.5, halfWidth(s));
-    const half = R + 2.60;
+    const R = halfWidth(s);
+    const bankPad = 2.60 * smoothstep(-12, -2, s);
+    const half = R + bankPad;
     const slope = Math.abs(waterLevel(s + 3) - waterLevel(s - 3)) / 6;
+    const ds = (waterLevel(s - 2) - waterLevel(s + 2)) / 4;
+    const invN = 1 / Math.hypot(1, ds);
+    const nx = f.tx * ds * invN;
+    const ny = invN;
+    const nz = f.tz * ds * invN;
     const speed = clamp(0.7 + slope * 16, 0.7, 7);
-    const white = smoothstep(0.12, 0.55, slope);
+    let plume = 0;
+    for (const wf of WATERFALLS) {
+      const distWf = s - wf;
+      if (distWf >= -14 && distWf <= 34) {
+        const w = distWf < 0 ? smoothstep(-14, -2, distWf) * 0.55 : 1 - smoothstep(8, 34, distWf);
+        if (w > plume) plume = w;
+      }
+    }
+    const white = Math.max(smoothstep(0.12, 0.52, slope), plume * 0.88);
+    const canyonW = 1 - smoothstep(150, 260, s);
+    const headW = smoothstep(-12, -3, s);
     for (let c = 0; c <= across; c++) {
       const v = -half + (2 * half * c) / across;
       const i = r * (across + 1) + c;
       pos[i * 3] = f.x + f.rx * v;
       pos[i * 3 + 1] = W;
       pos[i * 3 + 2] = f.z + f.rz * v;
+      norm[i * 3] = nx;
+      norm[i * 3 + 1] = ny;
+      norm[i * 3 + 2] = nz;
       flow[i * 3] = f.tx;
       flow[i * 3 + 1] = f.tz;
       flow[i * 3 + 2] = speed * (1 - smoothstep(2780, 2920, s));
-      edge[i] = Math.abs(v) / R;
+      const edgeVal = R > 0.25 ? Math.abs(v) / R : 1.15;
+      edge[i] = Math.max(edgeVal, (1 - smoothstep(-12, -5, s)) * 1.12);
       foam[i] = white;
+      canyon[i] = canyonW;
+      head[i] = headW;
+      sea[i] = 0;
     }
   }
   const index: number[] = [];
@@ -268,9 +385,13 @@ export function buildRiver(material: ShaderMaterial, quality: Quality): Mesh {
   }
   const geo = new BufferGeometry();
   geo.setAttribute("position", new Float32BufferAttribute(pos, 3));
+  geo.setAttribute("normal", new Float32BufferAttribute(norm, 3));
   geo.setAttribute("aFlow", new Float32BufferAttribute(flow, 3));
   geo.setAttribute("aEdge", new Float32BufferAttribute(edge, 1));
   geo.setAttribute("aFoam", new Float32BufferAttribute(foam, 1));
+  geo.setAttribute("aCanyon", new Float32BufferAttribute(canyon, 1));
+  geo.setAttribute("aHead", new Float32BufferAttribute(head, 1));
+  geo.setAttribute("aSea", new Float32BufferAttribute(sea, 1));
   geo.setIndex(index);
   geo.computeBoundingSphere();
   const mesh = new Mesh(geo, material);
@@ -300,9 +421,16 @@ export function buildSea(material: ShaderMaterial, quality: Quality = "high"): M
   const f = frameAt(Math.min(S_MAX, 2950));
   geo.translate(f.x, 0, f.z);
   const n = geo.attributes.position.count;
+  const sea = new Float32Array(n);
+  sea.fill(1);
+  const head = new Float32Array(n);
+  head.fill(1);
   geo.setAttribute("aFlow", new Float32BufferAttribute(new Float32Array(n * 3), 3));
   geo.setAttribute("aEdge", new Float32BufferAttribute(new Float32Array(n), 1));
   geo.setAttribute("aFoam", new Float32BufferAttribute(new Float32Array(n), 1));
+  geo.setAttribute("aCanyon", new Float32BufferAttribute(new Float32Array(n), 1));
+  geo.setAttribute("aHead", new Float32BufferAttribute(head, 1));
+  geo.setAttribute("aSea", new Float32BufferAttribute(sea, 1));
   const mesh = new Mesh(geo, material);
   mesh.name = "sea";
   mesh.matrixAutoUpdate = false;
