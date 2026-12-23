@@ -143,7 +143,7 @@ export function createStoneMaterial(ground?: Texture, relief?: Texture): MeshSta
       .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
         roughnessFactor = clamp(bumps.b * 1.05, 0.5, 1.0);`)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
-        normal = normalize(normal + (viewMatrix * vec4(along * (bumps.r * 2.0 - 1.0) + across * (bumps.g * 2.0 - 1.0), 0.0)).xyz * 0.85);`);
+        normal = normalize(normal + (viewMatrix * vec4(along * (bumps.r * 2.0 - 1.0) + across * (bumps.g * 2.0 - 1.0), 0.0)).xyz * 0.55);`);
     planted(shader);
   };
   return mat;

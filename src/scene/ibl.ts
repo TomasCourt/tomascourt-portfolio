@@ -111,10 +111,8 @@ export function createIBL(renderer: WebGLRenderer): IBLHandle {
       }
       const nextTex = targets[best]?.texture ?? null;
       if (scene.environment !== nextTex) scene.environment = nextTex;
-      const twilight = Math.exp(-Math.pow((s - 1880) / 380, 2));
-      const dayMid = 1 - smoothstep(0.25, 0.9, atmo.night);
-      const baseEnv = 0.28 + 0.08 * dayMid + 0.07 * twilight;
-      scene.environmentIntensity = Math.min(0.42, Math.max(0.28, baseEnv));
+      // The sky fills the shadows: more by day, less as the lamps take over.
+      scene.environmentIntensity = 0.30 + 0.04 * (1 - smoothstep(0.55, 0.95, atmo.night));
       hemi.intensity = atmo.hemiI;
     },
     dispose() {

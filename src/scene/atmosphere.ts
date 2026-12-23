@@ -27,29 +27,31 @@ interface Key {
   stars: number;
   night: number;
   exposure: number;
+  /** how much brighter the sky is than its colours say */
+  sky: number;
 }
 
 const KEYS: Key[] = [
   // #top (sunrise canyon origin): rose-amber haze, golden rim vs cool alpine shadow
-  { s: -100, elev: 6.5, az: -8, zenith: "#1b2f5e", horizon: "#e8a878", ground: "#221e28", fog: "#b58c82", fogNear: 80, fogFar: 1320, sun: "#ffc080", sunI: 3.45, hemiSky: "#4f6ca6", hemiGround: "#2a2320", hemiI: 0.56, deep: "#0b202c", shallow: "#1c4a52", stars: 0.14, night: 0.12, exposure: 1.05 },
-  { s: 160, elev: 13.5, az: 38, zenith: "#1f3f82", horizon: "#e6b38a", ground: "#222428", fog: "#a88e88", fogNear: 120, fogFar: 1380, sun: "#ffc98d", sunI: 3.55, hemiSky: "#4d6ca3", hemiGround: "#262820", hemiI: 0.52, deep: "#0b2430", shallow: "#1f5358", stars: 0, night: 0, exposure: 1.05 },
-  // #job-tecton & #job-didactate: raking sculptural key sun, crisp blue shadow fill, warm horizon
-  { s: 520, elev: 18.0, az: 52, zenith: "#214b92", horizon: "#e8d0b5", ground: "#232920", fog: "#8fa0b0", fogNear: 185, fogFar: 1480, sun: "#ffe0b3", sunI: 3.62, hemiSky: "#4f72a8", hemiGround: "#242920", hemiI: 0.48, deep: "#0a2330", shallow: "#1e545a", stars: 0, night: 0, exposure: 1.06 },
-  { s: 1150, elev: 14.5, az: 126, zenith: "#1f4b96", horizon: "#f0caa0", ground: "#242820", fog: "#95a1b0", fogNear: 205, fogFar: 1520, sun: "#ffe4bd", sunI: 3.85, hemiSky: "#4f72a8", hemiGround: "#252820", hemiI: 0.48, deep: "#0a2330", shallow: "#1f555c", stars: 0, night: 0, exposure: 1.06 },
+  { s: -100, elev: 6.5, az: -8, zenith: "#30479c", horizon: "#f4ae82", ground: "#3a3040", fog: "#c08f86", fogNear: 110, fogFar: 1320, sun: "#ffc080", sunI: 4.6, hemiSky: "#7389c8", hemiGround: "#54403a", hemiI: 0.5, deep: "#0b202c", shallow: "#1c4a52", stars: 0.14, night: 0.12, exposure: 1.62, sky: 1.35 },
+  { s: 160, elev: 13.5, az: 38, zenith: "#2f63c0", horizon: "#e6c3a2", ground: "#383838", fog: "#b9a39c", fogNear: 170, fogFar: 1380, sun: "#ffd6a4", sunI: 5.4, hemiSky: "#7f98cc", hemiGround: "#4c4a38", hemiI: 0.44, deep: "#0b2430", shallow: "#1f5358", stars: 0, night: 0, exposure: 1.4, sky: 1.45 },
+  // The docks: clear day, pale sky, sage and tile
+  { s: 520, elev: 18.0, az: 52, zenith: "#1d5fca", horizon: "#86bff0", ground: "#3c4436", fog: "#9dbad4", fogNear: 330, fogFar: 1480, sun: "#fff0d6", sunI: 6.0, hemiSky: "#92b2dc", hemiGround: "#56583c", hemiI: 0.42, deep: "#0c3444", shallow: "#2f7d80", stars: 0, night: 0, exposure: 1.42, sky: 2.0 },
+  { s: 1150, elev: 14.5, az: 126, zenith: "#1d5dc6", horizon: "#93c2ec", ground: "#3e4436", fog: "#a2bcd2", fogNear: 340, fogFar: 1520, sun: "#fff0d8", sunI: 6.2, hemiSky: "#92b2dc", hemiGround: "#585a3e", hemiI: 0.42, deep: "#0c3444", shallow: "#2f7d80", stars: 0, night: 0, exposure: 1.4, sky: 2.0 },
   // #proyectos (s=1720..1960): Studio Ghibli Blue-Hour Lantern Twilight
-  { s: 1720, elev: 4.5, az: 158, zenith: "#1a295c", horizon: "#e89868", ground: "#1a1b2a", fog: "#4d4368", fogNear: 145, fogFar: 1120, sun: "#ffae6e", sunI: 2.05, hemiSky: "#425894", hemiGround: "#222332", hemiI: 0.60, deep: "#0a1c2e", shallow: "#1b3f50", stars: 0.12, night: 0.34, exposure: 1.08 },
-  { s: 1880, elev: 3.2, az: 166, zenith: "#121e4a", horizon: "#e6895a", ground: "#181a28", fog: "#3d385e", fogNear: 135, fogFar: 1050, sun: "#ff9d62", sunI: 1.65, hemiSky: "#425a96", hemiGround: "#222434", hemiI: 0.64, deep: "#081728", shallow: "#183649", stars: 0.24, night: 0.48, exposure: 1.09 },
+  { s: 1720, elev: 4.5, az: 158, zenith: "#2f3f8c", horizon: "#ff9a5a", ground: "#2c2a3e", fog: "#76608c", fogNear: 180, fogFar: 1120, sun: "#ffb87c", sunI: 3.6, hemiSky: "#6a7fc0", hemiGround: "#40384a", hemiI: 0.55, deep: "#0a1c2e", shallow: "#1b3f50", stars: 0.12, night: 0.34, exposure: 1.46, sky: 1.15 },
+  { s: 1880, elev: 3.2, az: 166, zenith: "#23347c", horizon: "#ff8648", ground: "#282840", fog: "#5e5488", fogNear: 170, fogFar: 1050, sun: "#ffa86c", sunI: 3.2, hemiSky: "#6579bc", hemiGround: "#3c364e", hemiI: 0.56, deep: "#081728", shallow: "#183649", stars: 0.24, night: 0.48, exposure: 1.48, sky: 1.1 },
   // #pitches (s=2200..2560): vivid ember sunset with lifted cobalt shadow fill (monotone night, no flicker)
-  { s: 2200, elev: 2.6, az: 176, zenith: "#141942", horizon: "#ff8444", ground: "#221d2e", fog: "#5e3e58", fogNear: 120, fogFar: 980, sun: "#ff9454", sunI: 2.35, hemiSky: "#4b5e9c", hemiGround: "#2b2334", hemiI: 0.72, deep: "#0b1828", shallow: "#1a3346", stars: 0.18, night: 0.58, exposure: 1.10 },
-  { s: 2400, elev: 1.6, az: 182, zenith: "#12183f", horizon: "#f07c4a", ground: "#221e30", fog: "#4d3b5c", fogNear: 118, fogFar: 950, sun: "#ff9252", sunI: 1.95, hemiSky: "#4d63a6", hemiGround: "#2d2638", hemiI: 0.78, deep: "#091729", shallow: "#183044", stars: 0.36, night: 0.68, exposure: 1.12 },
-  { s: 2560, elev: -4.5, az: 188, zenith: "#11183d", horizon: "#c2644e", ground: "#1c1c2e", fog: "#363052", fogNear: 115, fogFar: 920, sun: "#ff8f5c", sunI: 0.55, hemiSky: "#4860a0", hemiGround: "#232538", hemiI: 0.72, deep: "#081426", shallow: "#16293d", stars: 0.62, night: 0.82, exposure: 1.14 },
+  { s: 2200, elev: 2.6, az: 176, zenith: "#2a2f7c", horizon: "#ff7a34", ground: "#342c44", fog: "#80506f", fogNear: 160, fogFar: 980, sun: "#ff9c5c", sunI: 3.7, hemiSky: "#6a7cc0", hemiGround: "#463850", hemiI: 0.62, deep: "#0b1828", shallow: "#1a3346", stars: 0.18, night: 0.58, exposure: 1.48, sky: 1.05 },
+  { s: 2400, elev: 1.6, az: 182, zenith: "#22306e", horizon: "#ff7038", ground: "#302a44", fog: "#674a76", fogNear: 150, fogFar: 950, sun: "#ff9252", sunI: 3.1, hemiSky: "#6a80c6", hemiGround: "#443a54", hemiI: 0.66, deep: "#091729", shallow: "#183044", stars: 0.36, night: 0.68, exposure: 1.5, sky: 1.05 },
+  { s: 2560, elev: -4.5, az: 188, zenith: "#17224f", horizon: "#d8604c", ground: "#24243c", fog: "#4a4470", fogNear: 115, fogFar: 920, sun: "#ff8f5c", sunI: 0.55, hemiSky: "#5874b6", hemiGround: "#303248", hemiI: 0.7, deep: "#081426", shallow: "#16293d", stars: 0.62, night: 0.82, exposure: 1.42, sky: 1.0 },
   // #contacto (s=2700..2900): moonlit marine cobalt, lifted shadow detail
-  { s: 2700, elev: -14, az: 196, zenith: "#0d1838", horizon: "#263866", ground: "#161f30", fog: "#182b4d", fogNear: 115, fogFar: 940, sun: "#ff9a6a", sunI: 0, hemiSky: "#4c6ca8", hemiGround: "#243044", hemiI: 0.74, deep: "#09192e", shallow: "#172e48", stars: 0.90, night: 0.94, exposure: 1.18 },
-  { s: 2900, elev: -20, az: 202, zenith: "#0b1533", horizon: "#22345f", ground: "#141c2c", fog: "#182b4d", fogNear: 115, fogFar: 940, sun: "#ff9a6a", sunI: 0, hemiSky: "#4c6ca8", hemiGround: "#243044", hemiI: 0.74, deep: "#09182c", shallow: "#162c46", stars: 1, night: 1, exposure: 1.18 },
+  { s: 2700, elev: -14, az: 196, zenith: "#0d1838", horizon: "#263866", ground: "#161f30", fog: "#182b4d", fogNear: 115, fogFar: 940, sun: "#ff9a6a", sunI: 0, hemiSky: "#4c6ca8", hemiGround: "#243044", hemiI: 0.74, deep: "#09192e", shallow: "#172e48", stars: 0.90, night: 0.94, exposure: 1.28, sky: 1 },
+  { s: 2900, elev: -20, az: 202, zenith: "#0b1533", horizon: "#22345f", ground: "#141c2c", fog: "#182b4d", fogNear: 115, fogFar: 940, sun: "#ff9a6a", sunI: 0, hemiSky: "#4c6ca8", hemiGround: "#243044", hemiI: 0.74, deep: "#09182c", shallow: "#162c46", stars: 1, night: 1, exposure: 1.28, sky: 1 },
 ];
 
 const COLOR_FIELDS = ["zenith", "horizon", "ground", "fog", "sun", "hemiSky", "hemiGround", "deep", "shallow"] as const;
-const NUM_FIELDS = ["elev", "az", "fogNear", "fogFar", "sunI", "hemiI", "stars", "night", "exposure"] as const;
+const NUM_FIELDS = ["elev", "az", "fogNear", "fogFar", "sunI", "hemiI", "stars", "night", "exposure", "sky"] as const;
 
 type ColorField = (typeof COLOR_FIELDS)[number];
 type NumField = (typeof NUM_FIELDS)[number];
@@ -104,6 +106,8 @@ export function sampleAtmosphere(s: number, out: Atmosphere): Atmosphere {
   t = t * t * (3 - 2 * t);
   for (const f of COLOR_FIELDS) out[f].copy(A.colors[f]).lerp(B.colors[f], t);
   for (const f of NUM_FIELDS) out[f] = A.k[f] + (B.k[f] - A.k[f]) * t;
+  out.zenith.multiplyScalar(out.sky);
+  out.horizon.multiplyScalar(out.sky);
 
   dirFrom(out.elev, out.az, out.sunDir);
   dirFrom(34, 210, out.moonDir);

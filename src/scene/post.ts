@@ -85,9 +85,17 @@ export class Post {
 
   constructor(private renderer: WebGLRenderer) {}
 
-  /** `strength` is how much the lights glow. */
-  set strength(value: number) {
-    this.glow.strength = value;
+  /** How much the lights glow, and how bright something has to be to count as one. */
+  setGlow(strength: number, threshold: number) {
+    this.glow.strength = strength;
+    this.glow.threshold = threshold;
+  }
+
+  /** Samples per pixel along the edges. The leaves are solid, so this is all they need. */
+  set samples(count: number) {
+    if (this.target.samples === count) return;
+    this.target.dispose();
+    this.target.samples = count;
   }
 
   setSize(width: number, height: number, dpr: number) {

@@ -151,7 +151,7 @@ export function wasmTerrainChunk(quality: Quality, r0: number, r1: number) {
   const w = assertWasm();
   const ptr = w.wasm_build_terrain_chunk(quality === "high" ? 1 : 0, r0, r1);
   const { pos, norm, col, idx, vertCount, auxPtr, buf } = readMeshDesc(ptr);
-  const biome = new Float32Array(buf, auxPtr, vertCount * 3).slice();
+  const biome = new Float32Array(buf, auxPtr, vertCount * 4).slice();
   const index = vertCount <= 65535 && idx ? new Uint16Array(idx) : idx!;
   return { position: pos, color: col, normal: norm, index, biome };
 }

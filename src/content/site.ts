@@ -53,8 +53,8 @@ export const ui = {
   langHref: { es: "/en/", en: "/" },
   now: { es: "Hoy", en: "Now" },
   footer: {
-    es: "Hecho a mano con Three.js y Astro. El río y todo lo que hay en él se genera en tu navegador.",
-    en: "Handmade with Three.js and Astro. The river and everything on it is generated in your browser.",
+    es: "Hecho a mano con Three.js, Blender y Astro. El río se construye y se dibuja en tu navegador.",
+    en: "Handmade with Three.js, Blender and Astro. The river is built and drawn in your browser.",
   },
   noWebgl: {
     es: "Tu navegador no pudo dibujar el río en 3D, pero toda la historia sigue aquí.",

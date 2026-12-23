@@ -2,7 +2,7 @@
 // catches the sun and mirrors the nearest lamps and lanterns at night.
 
 import {
-  DataTexture, RepeatWrapping, LinearFilter, LinearMipmapLinearFilter,
+  NoColorSpace, RepeatWrapping, type Texture,
   BufferGeometry,
   PlaneGeometry, Matrix4, Vector2,
   Color,
@@ -13,9 +13,10 @@ import {
   Vector3,
   Vector4,
 } from "three";
+import { loadAtlas } from "./assets";
 import { type Atmosphere, MOON_COLOR } from "./atmosphere";
 import { clamp, smoothstep } from "./math";
-import { frameAt, halfWidth, S_MAX, WATERFALLS, waterLevel } from "./river";
+import { frameAt, halfWidth, heightAt, S_MAX, WATERFALLS, waterLevel } from "./river";
 import { SKYLINE } from "./sky";
 import type { Quality } from "./terrain";
 
@@ -28,6 +29,7 @@ const vertex = /* glsl */ `
   attribute float aCanyon; // 1 in upper canyon (s < 240) .. 0 downstream
   attribute float aHead;  // 0 at spring head (s = -12) .. 1 downstream
   attribute float aSea;   // 1 on open ocean, 0 on river
+  attribute float aDepth; // metres of water over the ground, near the banks
   uniform float uTime;
   varying vec3 vWorld;
   varying vec3 vFlow;
@@ -36,6 +38,7 @@ const vertex = /* glsl */ `
   varying float vCanyon;
   varying float vHead;
   varying float vSea;
+  varying float vDepth;
   varying vec3 vSurfN;
   vec3 swellAt(vec2 p, vec2 dir, float k, float amp, float speed) {
     float phase = dot(p,dir)*k - speed*uTime;
@@ -55,6 +58,7 @@ const vertex = /* glsl */ `
     vCanyon = aCanyon;
     vHead = aHead;
     vSea = aSea;
+    vDepth = aDepth;
     vSurfN = normal;
     gl_Position = projectionMatrix * viewMatrix * wp;
   }
@@ -88,6 +92,7 @@ const fragment = /* glsl */ `
   varying float vCanyon;
   varying float vHead;
   varying float vSea;
+  varying float vDepth;
   varying vec3 vSurfN;
 
   uniform sampler2D uRipples;
@@ -100,6 +105,9 @@ const fragment = /* glsl */ `
   uniform float uReflect;
   uniform vec2 uShore;
   ${SKYLINE}
+
+  // Slope towards +x and +z and height, each with a spread of one. Baked in blender/assets/water.py
+  vec3 ripple(vec2 uv) { return (texture2D(uRipples, uv).rgb - 0.5) * 6.4; }
 
   // What the reflected sky gains around the sun or the moon.
   vec3 halo(vec3 R, float horizonBand, vec3 dir, vec3 color, float intensity) {
@@ -144,23 +152,33 @@ const fragment = /* glsl */ `
     }
 
     vec2 p = vWorld.xz;
-    vec2 off = vFlow.xy * uTime * vFlow.z;
-    vec2 drift = vec2(uTime * 0.055, uTime * 0.036);
 
     // Calm sunset/twilight pools stay silky and glassy; rapids carry gentle crisp riffles
     float calmToRapid = clamp((vFlow.z - 0.65) / 2.8, 0.0, 1.0);
-    float sunsetCalm = mix(0.76, 1.0, smoothstep(0.45, 0.85, uAmbient));
-    float ampScale = (vSea < 0.5 ? mix(0.62, 1.18, calmToRapid) : 0.82) * sunsetCalm;
+    float sunsetCalm = mix(0.80, 1.0, smoothstep(0.45, 0.85, uAmbient));
+    float ampScale = (vSea < 0.5 ? mix(0.70, 1.45, calmToRapid) : 1.0) * sunsetCalm;
 
-    // 3 asymmetric rotated world-space octaves (near-zero warp <= 0.20, zero swirl rings or center seam!)
-    mat2 rA = mat2(0.956, -0.292, 0.292, 0.956);   //  17 deg
-    mat2 rB = mat2(0.454, -0.891, 0.891, 0.454);   //  63 deg
-    mat2 rC = mat2(0.857,  0.515, -0.515, 0.857);  // -31 deg
-    vec4 swell = texture2D(uRipples, rC * (p - off * 0.14) * 0.020 + drift * 1.05);
-    vec2 microWarp = (swell.zw - 0.5) * 0.18;
-    vec4 a = texture2D(uRipples, rA * (p + microWarp - off * 0.36) * vec2(0.050, 0.041) + vec2(drift.x * 0.30, -uTime * 0.014));
-    vec4 b = texture2D(uRipples, rB * (p - microWarp - off * 0.24) * vec2(0.114, 0.138) + drift * 0.52);
-    vec2 g = ((a.xy - 0.5) * 0.11 + (b.xy - 0.5) * 0.14 + (swell.xy - 0.5) * 0.07) * ampScale;
+    // The wind blows down the valley, so one tile lies along it at two sizes. The small one also
+    // rides the current: it moves with it for a moment and starts again under cover of a second
+    // copy, because carrying it on forever stretches it wherever the speed changes.
+    vec2 q = vec2(p.x, -p.y);
+    vec3 swell = ripple(q * 0.0205 + vec2(uTime * 0.004, uTime * 0.016));
+    float turn = uTime / 2.6;
+    float phase = fract(turn), other = fract(turn + 0.5);
+    vec2 carried = vec2(vFlow.x, -vFlow.y) * vFlow.z * 1.5;
+    vec2 lean = vec2(uTime * 0.05, uTime * 0.22);
+    const mat2 R1 = mat2(0.921, -0.391, 0.391, 0.921);
+    vec2 jump = fract(floor(vec2(turn, turn + 0.5)) * 0.379);
+    vec3 fineA = ripple(R1 * (q + lean - carried * (phase - 0.5)) * 0.076 + jump.x);
+    vec3 fineB = ripple(R1 * (q + lean - carried * (other - 0.5)) * 0.076 + jump.y + 0.5);
+    float share = abs(phase * 2.0 - 1.0);
+    vec3 fine = mix(fineA, fineB, share) / sqrt(share * share + (1.0 - share) * (1.0 - share));
+    vec2 back = vec2(fine.x, -fine.y) * R1;
+    fine.xy = vec2(back.x, -back.y);
+    vec2 g = (swell.xy * 0.020 + fine.xy * 0.026) * ampScale;
+    // Foam breaks up along the crests
+    float crest = 0.5 + 0.17 * fine.z, broad = 0.5 + 0.17 * swell.z;
+    float vein = clamp(1.0 - 0.62 * abs(fine.z), 0.0, 1.0);
 
     vec3 baseN = normalize(vSurfN);
     vec3 N = normalize(baseN + vec3(-g.x, 0.0, -g.y));
@@ -205,7 +223,7 @@ const fragment = /* glsl */ `
     base = mix(base, bedTint, clamp(transmit.r * 0.62, 0.0, 0.62) * shallows * (1.0 - vSea));
     // Subtle sunlit mineral shimmer in river shallows (fine wavelet sparkle, zero repeating cyan caustics)
     if (shallows > 0.02 && uLightI > 0.05 && vSea < 0.5) {
-      float twinkle = pow(clamp(a.w * b.w * 2.2, 0.0, 1.0), 3.0);
+      float twinkle = pow(clamp(crest * vein * 1.6, 0.0, 1.0), 3.0);
       base += mix(uShallow, uLightColor, 0.35) * twinkle * shallows * min(uLightI, 1.0) * 0.24 * smoothstep(0.02, 0.24, uSunDir.y);
     }
     vec3 col = mix(base, sky, fres);
@@ -236,28 +254,26 @@ const fragment = /* glsl */ `
       vec3 toL = L.xyz - vWorld;
       float dl2 = dot(toL, toL);
       if (dl2 > 36000.0) continue;
-      float r = max(dot(R, toL * inversesqrt(max(dl2, 0.01))), 0.0);
-      if (r > 0.65) {
-        float r2 = r * r;
-        float r4 = r2 * r2;
-        float r8 = r4 * r4;
-        float r40 = r8 * r8 * r8 * r8 * r8;
-        float streak = r40 * 1.65 + pow(r, 280.0) * 3.0;
+      // Measured from the halfway vector, a lamp draws a path towards the reader instead of a disc
+      float nh = max(dot(N, normalize(toL * inversesqrt(max(dl2, 0.01)) + V)), 0.0);
+      if (nh > 0.94) {
+        float streak = pow(nh, 210.0) * 0.95 + pow(nh, 1300.0) * 2.6;
         col += uLightCols[i] * L.w * streak / (1.0 + dl2 * 0.0012);
       }
     }
 
-    float n = a.z * 0.48 + b.w * 0.52;
+    float n = crest * 0.48 + vein * 0.52;
 
-    // Delicate lacy shoreline foam + feathered cascade/plunge-pool whitewater
+    // A line of foam where the water meets the ground, and a fainter one that the last wave left
     float edgeFoam = 0.0;
-    if (vEdge > 0.62) {
-      float flowFoamScale = mix(0.28, 0.66, calmToRapid);
-      float shoreMask = smoothstep(0.84, 0.985, vEdge + (n - 0.5) * 0.22) * (1.0 - smoothstep(1.06, 1.18, vEdge));
-      float lace = smoothstep(0.32, 0.72, a.z * 0.55 + b.w * 0.45) * (0.55 + 0.45 * smoothstep(0.40, 0.80, b.z));
-      edgeFoam = shoreMask * lace * flowFoamScale;
+    if (vDepth < 0.9 && vSea < 0.5) {
+      float reach = vDepth + 0.045 * sin(uTime * 1.15 + p.x * 0.33 + p.y * 0.27) + (crest - 0.5) * 0.22;
+      float lace = 0.45 + 0.55 * smoothstep(0.30, 0.78, vein * 0.6 + broad * 0.4);
+      float line = (1.0 - smoothstep(0.07, 0.24, reach)) * smoothstep(-0.16, -0.02, reach);
+      float left = (1.0 - smoothstep(0.02, 0.10, abs(reach - 0.46))) * smoothstep(0.42, 0.66, vein) * 0.42;
+      edgeFoam = max(line * lace, left) * mix(0.72, 1.0, calmToRapid);
     }
-    float fallFoam = vFoam > 0.005 ? vFoam * smoothstep(0.18, 0.74, n * 0.85 + b.w * 0.25 + vFoam * 0.32) : 0.0;
+    float fallFoam = vFoam > 0.005 ? vFoam * smoothstep(0.18, 0.74, n * 0.85 + vein * 0.25 + vFoam * 0.32) : 0.0;
 
     float wake = 0.0;
     if (uWake > 0.005) {
@@ -273,10 +289,10 @@ const fragment = /* glsl */ `
     float shoreDist2 = dot(toShore, toShore);
     if (shoreDist2 < 8100.0) {
       float shoreAngle = atan(toShore.y, toShore.x);
-      float surfWarp = (swell.z - 0.5) * 14.0 + (a.z - 0.5) * 6.5 + sin(shoreAngle * 3.0 + uTime * 0.35) * 3.2;
+      float surfWarp = (broad - 0.5) * 14.0 + (crest - 0.5) * 6.5 + sin(shoreAngle * 3.0 + uTime * 0.35) * 3.2;
       float shore = sqrt(shoreDist2) + surfWarp;
-      float surfPatch1 = smoothstep(0.24, 0.74, swell.w * 0.55 + a.z * 0.45);
-      float surfPatch2 = smoothstep(0.28, 0.78, b.w * 0.5 + swell.z * 0.5);
+      float surfPatch1 = smoothstep(0.24, 0.74, broad * 0.55 + crest * 0.45);
+      float surfPatch2 = smoothstep(0.28, 0.78, vein * 0.5 + broad * 0.5);
       float b1 = (1.0 - smoothstep(-1.4, 3.8, abs(shore - 44.0 - 2.4 * sin(uTime * 0.9)))) * surfPatch1;
       float b2 = (1.0 - smoothstep(-1.6, 4.4, abs(shore - 61.0 - 2.2 * sin(uTime * 0.9 + 1.8)))) * 0.58 * surfPatch2;
       breaker = max(b1, b2) * 0.50;
@@ -288,7 +304,7 @@ const fragment = /* glsl */ `
     float springFoam = 0.0;
     if (vSea < 0.5 && vHead > 0.005 && vHead < 0.99) {
       float springMask = smoothstep(0.0, 0.16, vHead) * (1.0 - smoothstep(0.32, 0.95, vHead));
-      springFoam = springMask * (0.42 + 0.58 * smoothstep(0.20, 0.74, a.z * 0.55 + b.w * 0.45)) * 0.78;
+      springFoam = springMask * (0.42 + 0.58 * smoothstep(0.20, 0.74, crest * 0.55 + vein * 0.45)) * 0.78;
     }
     float foam = clamp(max(edgeFoam, max(fallFoam, springFoam)) + wake * 0.48 * n + breaker * (0.45 + 0.55 * n), 0.0, 1.0);
     if (foam > 0.002) {
@@ -301,8 +317,8 @@ const fragment = /* glsl */ `
     float alpha = 1.0;
     if (vSea < 0.5) {
       float headFade = smoothstep(0.0, 0.18, vHead + (n - 0.5) * 0.12);
-      float shoreAlpha = 1.0 - smoothstep(0.70, 1.14, vEdge + (n - 0.5) * 0.12);
-      alpha = clamp(max(shoreAlpha, max(edgeFoam * 0.75, max(fallFoam * 0.92, springFoam * 0.92))), 0.0, 1.0) * headFade;
+      float shoreAlpha = smoothstep(-0.05, 0.30, vDepth + (n - 0.5) * 0.06);
+      alpha = clamp(max(shoreAlpha, max(edgeFoam * 0.90, max(fallFoam * 0.92, springFoam * 0.92))), 0.0, 1.0) * headFade;
     }
 
     float fogDist = max(0.0, dist - uFogNear * 0.45);
@@ -328,58 +344,14 @@ const fragment = /* glsl */ `
   }
 `;
 
-// 256x256 tileable multi-octave capillary/wavelet normal + lacy foam texture (12 non-harmonic wave vectors).
-// Analytical partial derivatives ensure curl-free wavelet slopes with zero periodic sine-blob look.
-function ripples() {
-  const n = 256, data = new Uint8Array(n * n * 4);
-  const waves: ReadonlyArray<readonly [number, number, number, number]> = [
-    [1, 2, 0.24, 0.3],
-    [-2, 3, 0.19, 1.7],
-    [4, -3, 0.16, 2.9],
-    [-5, -2, 0.14, 0.8],
-    [3, 7, 0.12, 4.1],
-    [-7, 5, 0.10, 1.1],
-    [9, -6, 0.085, 5.2],
-    [-11, -8, 0.072, 2.4],
-    [13, 11, 0.056, 3.6],
-    [-17, 13, 0.044, 0.5],
-    [19, -15, 0.036, 4.8],
-    [-23, -17, 0.028, 1.9],
-  ];
-  const byte = (v: number) => Math.round(255 * clamp(v, 0, 1));
-  const twoPi = Math.PI * 2;
-  for (let y = 0; y < n; y++) {
-    const v = (y * twoPi) / n;
-    for (let x = 0; x < n; x++) {
-      const u = (x * twoPi) / n;
-      let dx = 0, dy = 0, crest = 0, cap = 0;
-      for (let i = 0; i < waves.length; i++) {
-        const [kx, ky, amp, ph] = waves[i];
-        const theta = kx * u + ky * v + ph;
-        const c = Math.cos(theta);
-        const s = Math.sin(theta);
-        dx += amp * kx * c;
-        dy += amp * ky * c;
-        if (i >= 4 && i < 9) crest += s * (0.28 + 0.08 * (i - 4));
-        if (i >= 6) cap += s * 0.32 + c * 0.16;
-      }
-      const k = 4 * (y * n + x);
-      data[k] = byte(0.5 + dx * 0.125);
-      data[k + 1] = byte(0.5 + dy * 0.125);
-      data[k + 2] = byte(0.5 + crest * 0.38);
-      data[k + 3] = byte(0.5 + cap * 0.36);
-    }
-  }
-  const tex = new DataTexture(data, n, n);
-  tex.wrapS = tex.wrapT = RepeatWrapping;
-  tex.magFilter = LinearFilter;
-  tex.minFilter = LinearMipmapLinearFilter;
-  tex.anisotropy = 4;
-  tex.generateMipmaps = tex.needsUpdate = true;
-  return tex;
+/** Until it arrives the water is flat. */
+function ripples(invalidate: () => void): Texture | null {
+  const tex = loadAtlas("/media/river-water.webp", NoColorSpace, 8, invalidate);
+  if (tex) tex.wrapS = tex.wrapT = RepeatWrapping;
+  return tex ?? null;
 }
 
-export function createWaterMaterial() {
+export function createWaterMaterial(invalidate: () => void = () => {}) {
   const lights = Array.from({ length: MAX_WATER_LIGHTS }, () => new Vector4(0, 0, 0, 0));
   const lightCols = Array.from({ length: MAX_WATER_LIGHTS }, () => new Color(0, 0, 0));
   return new ShaderMaterial({
@@ -392,7 +364,7 @@ export function createWaterMaterial() {
       uBoat: { value: new Vector2() }, uAxis: { value: new Vector2() }, uWake: { value: 0 },
       uMirrorVP: { value: new Matrix4() }, uMirror: { value: null }, uReflect: { value: 0 },
       uShore: { value: new Vector2() },
-      uRipples: { value: ripples() },
+      uRipples: { value: ripples(invalidate) },
       uCount: { value: 0 },
       uSunDir: { value: new Vector3(0, 1, 0) },
       uSunColor: { value: new Color() },
@@ -455,6 +427,7 @@ export function buildRiver(material: ShaderMaterial, quality: Quality): Group {
   const canyon = new Float32Array(verts);
   const head = new Float32Array(verts);
   const sea = new Float32Array(verts);
+  const depth = new Float32Array(verts).fill(4);
   for (let r = 0; r < rows; r++) {
     const s = Math.min(WATER_END, WATER_START + r * stepS);
     const f = frameAt(s);
@@ -482,8 +455,16 @@ export function buildRiver(material: ShaderMaterial, quality: Quality): Group {
     const white = Math.max(smoothstep(0.12, 0.52, slope), plume * 0.88);
     const canyonW = 1 - smoothstep(150, 260, s);
     const headW = smoothstep(-16, 4, s);
+    // Wide apart in the middle and close together where the water ends
+    const near = Math.min(1, R / 4.5);
+    const bank = [R - 1.7 * near, R - 0.95 * near, R - 0.3 * near, R + 0.25 * near, R + 1.0 * near, half].map((v) => Math.min(v, half));
+    const lane = (c: number) => {
+      const from = Math.min(c, across - c);
+      const v = from < 6 ? bank[5 - from] : (bank[0] * (across / 2 - from)) / (across / 2 - 5);
+      return c * 2 < across ? -v : v;
+    };
     for (let c = 0; c <= across; c++) {
-      const v = -half + (2 * half * c) / across;
+      const v = lane(c);
       const i = r * (across + 1) + c;
       pos[i * 3] = f.x + f.rx * v;
       pos[i * 3 + 1] = W;
@@ -500,11 +481,12 @@ export function buildRiver(material: ShaderMaterial, quality: Quality): Group {
       canyon[i] = canyonW;
       head[i] = headW;
       sea[i] = 0;
+      if (Math.min(c, across - c) < 6) depth[i] = clamp(W - heightAt(s, v), -1, 4);
     }
   }
-  // The shader lets the bed show from 0.64 of the way to the bank, and at the spring head. What
-  // is certain to be opaque goes in its own mesh, drawn before the bed it hides.
-  const solid = (i: number) => edge[i] <= 0.63 && head[i] >= 0.35;
+  // The shader lets the bed show near the banks and at the spring head. What is certain to be
+  // opaque goes in its own mesh, drawn before the bed it hides.
+  const solid = (i: number) => depth[i] >= 0.42 && head[i] >= 0.35;
   const strips = [{ index: [] as number[], rows: [0] }, { index: [] as number[], rows: [0] }];
   for (let r = 0; r < rows - 1; r++) {
     for (let c = 0; c < across; c++) {
@@ -525,6 +507,7 @@ export function buildRiver(material: ShaderMaterial, quality: Quality): Group {
   geo.setAttribute("aCanyon", new Float32BufferAttribute(canyon, 1));
   geo.setAttribute("aHead", new Float32BufferAttribute(head, 1));
   geo.setAttribute("aSea", new Float32BufferAttribute(sea, 1));
+  geo.setAttribute("aDepth", new Float32BufferAttribute(depth, 1));
   geo.computeBoundingSphere();
   const river = new Group();
   river.name = "river";
@@ -592,6 +575,7 @@ export function buildSea(material: ShaderMaterial, quality: Quality = "high"): M
   geo.setAttribute("aCanyon", new Float32BufferAttribute(new Float32Array(n), 1));
   geo.setAttribute("aHead", new Float32BufferAttribute(head, 1));
   geo.setAttribute("aSea", new Float32BufferAttribute(sea, 1));
+  geo.setAttribute("aDepth", new Float32BufferAttribute(new Float32Array(n).fill(4), 1));
   const mesh = new Mesh(geo, opaque(material));
   mesh.name = "sea";
   mesh.renderOrder = 2;

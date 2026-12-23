@@ -160,10 +160,10 @@ try {
     {
       // Every quad is in one of the two strips, and the opaque one never reaches water that blends.
       const [deep, banks] = river.children.map(m => m.geometry.index.array);
-      const { aEdge, aHead, position } = river.children[0].geometry.attributes;
+      const { aDepth, aHead, position } = river.children[0].geometry.attributes;
       const across = 18, rows = position.count / (across + 1);
       assert.equal(deep.length + banks.length, (rows - 1) * across * 6);
-      assert.ok(deep.every(i => aEdge.array[i] < 0.64 && aHead.array[i] > 0.24), "opaque water where the bed should show");
+      assert.ok(deep.every(i => aDepth.array[i] > 0.41 && aHead.array[i] > 0.24), "opaque water where the bed should show");
       assert.ok(deep.length > 0.3 * banks.length, "hardly any opaque water");
     }
     const lamp = landmarks.pois.find(p => p.s === S.mouth).pos;

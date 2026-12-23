@@ -17,6 +17,9 @@ import { syncZonesToWasm, wasmTerrainChunk } from "./wasmAssets";
 
 export const TERRAIN_END = 3010;
 
+/** Seconds, for the foam that comes and goes on the bank. */
+export const tide = { value: 0 };
+
 export type Quality = "high" | "low";
 
 /** One stretch, packed as it travels from the worker to the GPU: 32 bytes per vertex. */
@@ -52,8 +55,8 @@ function pack(quality: Quality, r0: number, r1: number): TerrainArrays {
     for (let k = 0; k < 3; k++) {
       normal[i * 4 + k] = Math.round(from.normal[i * 3 + k] * 32767);
       color[i * 4 + k] = Math.round(unit(from.color[i * 3 + k]) * 65535);
-      biome[i * 4 + k] = Math.round(unit(from.biome[i * 3 + k]) * 255);
     }
+    for (let k = 0; k < 4; k++) biome[i * 4 + k] = Math.round(unit(from.biome[i * 4 + k]) * 255);
     color[i * 4 + 3] = 65535;
   }
   return { position: from.position, normal, color, biome, rows: r1 - r0 + 1 };
@@ -150,7 +153,8 @@ export const groundGLSL = /* glsl */ `
   uniform sampler2D uGroundAtlas;
   uniform sampler2D uGroundPbrAtlas;
   varying vec3 vSoilPoint;
-  varying vec3 vBiome;
+  varying vec4 vBiome;
+  uniform float uTide;
   varying vec3 vWorldNormal;
   ${NOISE}
   vec3 groundSampleGrad(sampler2D atlas, vec2 uv, vec2 duvdx, vec2 duvdy, vec2 cell) {
@@ -357,6 +361,11 @@ export const groundGLSL = /* glsl */ `
     float wetBand = smoothstep(0.65, 0.94, biome.x) * (1.0 - smoothstep(0.14, 0.29, luma));
     outWet = clamp(wetBand * (1.0 - springEase * 0.72), 0.0, 1.0);
 
+    // The strip the water has just left: dark, and it shines
+    float above = (vBiome.w - 0.2) * 5.0;
+    float soaked = 1.0 - smoothstep(0.10, 0.62, above + (nMeadow - 0.5) * 0.5);
+    outWet = max(outWet, soaked);
+
     vec3 rockBase = mix(base, vec3(0.14, 0.14, 0.16), rockBreak * 0.92);
     // Smooth damp rim around high #top spring inflow so bowl mud doesn't read as a soot ring
     float springRim = smoothstep(236.5, 241.0, p.y) * smoothstep(0.30, 0.80, biome.x) * (1.0 - smoothstep(0.18, 0.34, luma));
@@ -364,8 +373,8 @@ export const groundGLSL = /* glsl */ `
 
     // Replace Play-Doh olive turf with macro meadow / russet heather / subtle earthen game-trail patches
     float isTurf = (1.0 - snow) * (1.0 - bX) * (1.0 - bY * 0.75);
-    vec3 mossEmerald = vec3(0.045, 0.122, 0.052);
-    vec3 alpineHeath = vec3(0.105, 0.118, 0.064);
+    vec3 mossEmerald = vec3(0.058, 0.142, 0.036);
+    vec3 alpineHeath = vec3(0.140, 0.150, 0.044);
     vec3 russetHeather = vec3(0.135, 0.092, 0.072);
     vec3 trailEarth = vec3(0.165, 0.135, 0.105);
     float elevMix = smoothstep(65.0, 210.0, p.y + (nSlope - 0.5) * 46.0 + (nStrata - 0.5) * 26.0);
@@ -391,13 +400,14 @@ export const groundGLSL = /* glsl */ `
     // Organic FBM mottling on hillside meadows & flat village terraces
     float hillPatch = mix(0.78, 1.16, nSlope * 0.48 + nMacroPatch * 0.30 + nStrata * 0.22);
     rockBase *= mix(1.0, hillPatch, slopeMask * (1.0 - snow));
-    vec3 terraceTint = mix(vec3(0.11, 0.16, 0.08), vec3(0.15, 0.13, 0.10), smoothstep(0.35, 0.72, nTerrace));
-    rockBase = mix(rockBase, mix(rockBase, terraceTint, 0.42), flatMask * (1.0 - snow) * (1.0 - outWet));
+    vec3 terraceTint = mix(vec3(0.112, 0.178, 0.046), vec3(0.200, 0.166, 0.078), smoothstep(0.35, 0.72, nTerrace));
+    rockBase = mix(rockBase, mix(rockBase, terraceTint, 0.58), flatMask * (1.0 - snow) * (1.0 - outWet));
 
     vec3 shadedDetail = mix(rockBase * (0.46 + detail * 1.38), detail * 0.88, 0.34);
     // Dark wet shoreline cobbles at water-line fringe (softer at high alpine spring rim)
     vec3 wetCobble = mix(shadedDetail * mix(0.80, 0.90, springEase), vec3(0.075, 0.075, 0.072), 0.45 * (1.0 - 0.65 * springEase));
     shadedDetail = mix(shadedDetail, wetCobble, outWet);
+    shadedDetail *= 1.0 - 0.42 * soaked;
     // Gully cavity, strata-crack & micro-crevice darkening (kept gentle enough to preserve coastal cliff detail)
     float crevice = smoothstep(0.55, 0.22, detail.r) * 0.22;
     float rockCrackShade = mix(1.0, mix(0.74, 1.0, strataCrack), cliffFace * (1.0 - effSnow));
@@ -421,6 +431,13 @@ export const groundGLSL = /* glsl */ `
     float baseRough = clamp(pbrMix.z, 0.46, 0.98);
     outRough = mix(0.92, baseRough, max(mix(0.62, 1.0, microFade), cliffFace * 0.88) * macroFade);
     outRough = max(0.46, mix(outRough, 0.48, outWet * 0.72));
+    outRough = mix(outRough, 0.30, soaked * 0.85);
+    // Foam that the last wave pushed up, on the same line where the water ends
+    if (above < 0.35 && above > -0.25) {
+      float lap = above - 0.05 - 0.045 * sin(uTide * 1.15 + p.x * 0.33 + p.z * 0.27) - (nMeadow - 0.5) * 0.16;
+      float foam = (1.0 - smoothstep(0.02, 0.09, abs(lap))) * smoothstep(0.34, 0.62, noiseAt(p.xz * 0.9).g) * (1.0 - springEase);
+      outCol = mix(outCol, vec3(0.62, 0.66, 0.67), foam * 0.75);
+    }
   }
 `;
 
@@ -431,8 +448,9 @@ export function textureTerrain(material: MeshStandardMaterial, invalidate: () =>
     shader.uniforms.uGroundAtlas = { value: atlas };
     shader.uniforms.uGroundPbrAtlas = { value: pbrAtlas };
     shader.uniforms.uNoise = noise.uNoise;
+    shader.uniforms.uTide = tide;
     shader.vertexShader =
-      "attribute vec3 aBiome; varying vec3 vSoilPoint; varying vec3 vBiome; varying vec3 vWorldNormal;\n" +
+      "attribute vec4 aBiome; varying vec3 vSoilPoint; varying vec4 vBiome; varying vec3 vWorldNormal;\n" +
       shader.vertexShader.replace(
         "#include <begin_vertex>",
         `#include <begin_vertex>
@@ -449,7 +467,7 @@ export function textureTerrain(material: MeshStandardMaterial, invalidate: () =>
            vec3 gNormWorld;
            float gRough;
            float gWet;
-           evalGround(diffuseColor.rgb, vSoilPoint, vBiome, vWorldNormal, diffuseColor.rgb, gNormWorld, gRough, gWet);`,
+           evalGround(diffuseColor.rgb, vSoilPoint, vBiome.xyz, vWorldNormal, diffuseColor.rgb, gNormWorld, gRough, gWet);`,
         )
         .replace(
           "#include <roughnessmap_fragment>",

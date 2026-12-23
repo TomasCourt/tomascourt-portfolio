@@ -26,12 +26,13 @@ import { GlowField } from "./glow";
 import { createIBL } from "./ibl";
 import { Landmarks, lighthouseV, registerZones, type PickType, type SceneData } from "./landmarks";
 import { smoothstep } from "./math";
+import "./look";
 import { bakeNoise } from "./noise";
 import { Particles } from "./particles";
 import { Post } from "./post";
 import { Governor, GpuTimer, rememberedTier, rememberTier } from "./quality";
 import { createSky, updateSky } from "./sky";
-import { textureTerrain, terrainDetail, terrainJobs, terrainMesh, createTerrainMaterial, type Quality } from "./terrain";
+import { textureTerrain, terrainDetail, tide, terrainJobs, terrainMesh, createTerrainMaterial, type Quality } from "./terrain";
 import { S_MIN, terrainZones, frameAt, waterLevel } from "./river";
 import { fontsReady } from "./textures";
 import { buildVegetation, breeze, deal, disposeForest, forestSpecies } from "./vegetation";
@@ -104,6 +105,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const invalidate = () => { invalid = true; };
   const terrainMaterial = createTerrainMaterial();
   const { ground: soil, pbr: soilPbr } = textureTerrain(terrainMaterial, invalidate);
+  const water = createWaterMaterial(invalidate);
   await initWasmAssets();
   registerZones(data);
   const ground = new Group();
@@ -188,7 +190,6 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   }
   progress(0.1);
   await nextFrame();
-  const water = createWaterMaterial();
   const river = buildRiver(water, quality);
   scene.add(river);
   const sea = buildSea(water,quality);
@@ -269,6 +270,8 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     renderer.setSize(w, h, false);
     post?.setSize(w, h, dpr);
   };
+  const smoothEdges = () => { if (post) post.samples = [0, 0, 2, 4][tier]; };
+  smoothEdges();
   resize();
   window.addEventListener("resize", resize);
 
@@ -397,6 +400,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       key.shadow.map = null;
     }
     shadowS = -Infinity;
+    smoothEdges();
     resize();
     clock.skip();
   };
@@ -428,7 +432,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     renderer.info.reset();
     rig.update(target, dt, time, reduced);
     if (ready && queue.length) prepare(rig.s);
-    breeze.value = time;
+    breeze.value = tide.value = time;
     flora.update(camera, renderer.getDrawingBufferSize(buffer).y, tier);
     view.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     for (const chunk of ground.children as Mesh[]) {
@@ -454,7 +458,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     fog.near = atmo.fogNear;
     fog.far = atmo.fogFar;
     waterRange(river,rig.s,fog.far);
-    renderer.toneMappingExposure = Math.max(1.02, Math.min(1.20, atmo.exposure * 1.02));
+    renderer.toneMappingExposure = atmo.exposure;
     key.color.copy(atmo.lightColor);
     key.intensity = atmo.lightI;
     key.shadow.intensity = 0.86 * smoothstep(0.62, 0.28, atmo.night);
@@ -526,9 +530,10 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       renderer.shadowMap.needsUpdate = redraw;
       u.uMirror.value = reflection.texture;
     }
-    glow.update(time, 0.35 + 0.75 * atmo.lamps, bufferH, camera.fov);
+    glow.update(time, (0.35 + 0.75 * atmo.lamps) * 0.78 / atmo.exposure, bufferH, camera.fov);
     particles.update(time, bufferH / 2 / Math.tan((camera.fov * Math.PI) / 360), atmo.lamps, rig.s);
-    if (post) post.strength = 0.22 + 0.14 * atmo.lamps + 0.08 * atmo.night;
+    // Only lamps and the sun glow. By day the sky is as bright as a lamp is at night.
+    if (post) post.setGlow(0.20 + 0.16 * atmo.lamps + 0.08 * atmo.night, 3.4 - 2.3 * atmo.lamps);
 
     if (hoverDirty && lastEvent) {
       hoverDirty = false;

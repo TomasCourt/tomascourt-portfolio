@@ -497,7 +497,7 @@ const MeshDesc& build_terrain_chunk(bool quality_high, int r0, int r1) {
   g_ter_pos.resize(nr * nc * 3);
   g_ter_col.resize(nr * nc * 3);
   g_ter_norm.resize(nr * nc * 3);
-  g_ter_biome.resize(nr * nc * 3);
+  g_ter_biome.resize(nr * nc * 4);
 
   for (int rr = 0; rr < nr; ++rr) {
     double s = ss[rr + 1];
@@ -526,11 +526,15 @@ const MeshDesc& build_terrain_chunk(bool quality_high, int r0, int r1) {
       double slope = 1.0 - inv;
       double above = h - wl;
       double patch = fbm(x * 0.053, z * 0.053, 2);
-      g_ter_biome[idx + 0] = static_cast<float>(1.0 - smoothstep_d(0.6, 3.3, above + patch * 0.85));
-      g_ter_biome[idx + 1] = static_cast<float>(std::max(
+      float* biome = &g_ter_biome[(rr * nc + c) * 4];
+      biome[0] = static_cast<float>(1.0 - smoothstep_d(0.6, 3.3, above + patch * 0.85));
+      biome[1] = static_cast<float>(std::max(
           smoothstep_d(0.08, 0.56, slope + patch * 0.11),
           (1.0 - smoothstep_d(400.0, 790.0, s)) * smoothstep_d(10.0, 53.0, above)));
-      g_ter_biome[idx + 2] = static_cast<float>(smoothstep_d(-0.17, 0.32, patch + 0.16 * (1.0 - smoothstep_d(350.0, 750.0, s))));
+      biome[2] = static_cast<float>(smoothstep_d(-0.17, 0.32, patch + 0.16 * (1.0 - smoothstep_d(350.0, 750.0, s))));
+
+      // Height over the water: 0.2 is the surface, and each tenth half a metre
+      biome[3] = static_cast<float>(std::clamp(0.2 + above * 0.2, 0.0, 1.0));
 
       Vec3 tmp = ground_color(s, x, z, h, lerp_d(slope, slope * 1.15, 0.5));
       // Blend wet basalt/granite coloration onto the carved #contacto headland face
