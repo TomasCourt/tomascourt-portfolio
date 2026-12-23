@@ -26,39 +26,71 @@ try {
   const { createAtmosphere, sampleAtmosphere } = await get("atmosphere");
   const { CameraRig } = await get("camera");
   const { FrameClock } = await get("frameClock");
-  for (const hz of [30, 60, 90, 120, 144]) {
+  const { Governor } = await get("quality");
+  for (const hz of [30, 50, 60, 75, 90, 120, 144, 165]) {
     const clock = new FrameClock();
-    let frames = 0;
-    for (let tick = 0; tick < hz * 10; tick++) {
-      if (clock.due(tick * 1000 / hz, false, false)) frames++;
-    }
-    assert.equal(frames, 240, "idle cadence at " + hz + " Hz");
-    assert.ok(clock.due(10001, true, false));
-    assert.ok(clock.due(10002, false, true));
-    console.log(hz, "Hz idle", frames / 10, "fps");
-  }
-  for (const hz of [20, 30, 60]) {
-    const clock = new FrameClock();
-    let tier = 2;
+    const drawn = [];
     for (let tick = 0; tick < hz * 10; tick++) {
       const now = tick * 1000 / hz;
-      const active = now % 1500 < 850;
-      if (!clock.due(now, active, false)) continue;
-      const fps = clock.sample(now, active);
-      if (fps === undefined) continue;
-      assert.equal(Math.round(fps), hz, "idle time contaminated a sample");
-      tier = clock.nextTier(fps, tier, 3);
+      if (clock.due(now, false, false) && now > 3000) drawn.push(now);
     }
-    assert.equal(tier, hz === 20 ? 0 : hz === 30 ? 1 : 3);
-    console.log(hz, "fps in short gestures, final tier", tier);
+    const gaps = drawn.slice(1).map((t, i) => t - drawn[i]);
+    assert.ok(Math.max(...gaps) - Math.min(...gaps) < 0.01, "idle frames are uneven at " + hz + " Hz");
+    const fps = 1000 / gaps[0];
+    assert.ok(fps >= 25 && fps <= 37.6, `idle runs at ${fps.toFixed(1)} fps at ${hz} Hz`);
+    assert.ok(clock.due(10001, true, false));
+    assert.ok(clock.due(10002, false, true));
+    console.log(hz, "Hz idle", fps.toFixed(1), "fps, even");
+  }
+  // A display that shows each frame on the first refresh after it is done. `cost` is the time a
+  // frame takes at each level. Scrolls for 0.85 s out of every 1.5 s, for three minutes.
+  const ride = ({ cost, start, ceiling = 3, floor = 0, gpuTimes = true, hz = 60 }) => {
+    const clock = new FrameClock(), governor = new Governor(start, floor, ceiling);
+    const period = 1000 / hz, gpu = [];
+    let changes = 0, now = 0, lastChange = 0;
+    while (now < 180000) {
+      const active = now % 1500 < 850;
+      let step = period;
+      if (!active && governor.rise(now)) { changes++; lastChange = now; clock.skip(); }
+      if (clock.due(now, active, false)) {
+        const ms = cost[governor.tier];
+        step = Math.max(1, Math.ceil(ms / period - 0.02)) * period;
+        gpu.push(ms);
+        const measured = clock.sample(now, active);
+        if (measured && governor.read(measured, clock.period, now, gpuTimes ? gpu.at(-1) : undefined)) {
+          changes++; lastChange = now; clock.skip();
+        }
+      }
+      now += step;
+    }
+    return { tier: governor.tier, changes, lastChange };
+  };
+  for (const [label, options, tier, most] of [
+    ["comfortable GPU rises to the top and stays", { cost: [2, 4, 6, 8], start: 2 }, 3, 1],
+    ["42 fps at the top is not accepted", { cost: [5, 8, 15, 24], start: 3 }, 2, 1],
+    ["38 fps is not accepted either: one retry, then never", { cost: [5, 9, 26, 32], start: 2, floor: 1 }, 1, 3],
+    ["no GPU times: tries the top twice, then stops", { cost: [5, 8, 13, 24], start: 2, gpuTimes: false }, 2, 4],
+    ["mobile at 26 fps steps down", { cost: [14, 38, 0, 0], start: 1, ceiling: 1 }, 0, 1],
+    ["nothing left to drop", { cost: [40, 0, 0, 0], start: 0, ceiling: 1 }, 0, 0],
+    ["a 30 Hz screen is not a slow machine", { cost: [4, 20, 0, 0], start: 1, ceiling: 1, hz: 30 }, 1, 0],
+    ["144 Hz is not chased", { cost: [3, 5, 11, 15], start: 2, hz: 144 }, 2, 0],
+  ]) {
+    const result = ride(options);
+    assert.equal(result.tier, tier, label);
+    assert.ok(result.changes <= most, `${label}: ${result.changes} changes`);
+    assert.ok(result.lastChange < 150000, `${label}: still changing after ${result.lastChange / 1000} s`);
+    console.log("quality:", label, `(${result.changes} changes)`);
   }
   const paused = new FrameClock();
-  for (let t = 0; t <= 800; t += 50) paused.sample(t, true);
+  for (let t = 0; t <= 800; t += 50) assert.equal(paused.sample(t, true), undefined);
   paused.sample(850, false);
-  for (let t = 5000; t <= 5800; t += 50) assert.equal(paused.sample(t, true), undefined);
-  paused.reset();
-  assert.equal(paused.sample(5900, true), undefined);
-  for (let i = 0; i < 6; i++) assert.equal(paused.nextTier(60, 1, 1), 1);
+  assert.equal(paused.sample(5000, true), undefined, "time away counted as a frame");
+  for (let t = 5050; t < 5100; t += 50) paused.sample(t, true);
+  assert.equal(paused.sample(9000, true), undefined, "a pause must not end a window");
+  const frozen = new FrameClock();
+  let seen;
+  for (let t = 0; t <= 2000; t += 400) seen ??= frozen.sample(t, true);
+  assert.equal(seen.p90, 400, "long freezes must be measured");
   const { milestones, experience, visibleProjects, pitches } = await get("site");
   const { terrainJobs, createTerrainMaterial } = await get("terrain");
   const { buildVegetation, scatter, groveDetail } = await get("vegetation");

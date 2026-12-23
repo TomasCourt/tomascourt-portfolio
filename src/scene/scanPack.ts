@@ -9,9 +9,9 @@ import {
   MeshStandardMaterial,
   NoColorSpace,
   SRGBColorSpace,
-  TextureLoader,
   type Texture,
 } from "three";
+import { asset, loadAtlas } from "./assets";
 
 export interface ScanTextures {
   scans?: Texture;
@@ -49,7 +49,7 @@ export async function initScanPack(): Promise<void> {
       loaded = true;
       return;
     } else {
-      const res = await fetch("/media/river-scans.bin");
+      const res = await fetch(asset("/media/river-scans.bin"));
       if (!res.ok) throw new Error(`Failed to fetch river-scans.bin: ${res.status}`);
       buf = await res.arrayBuffer();
     }
@@ -161,30 +161,9 @@ export function ensureScanTextures(onReady?: () => void): ScanTextures {
     for (const fn of readyListeners) fn();
   };
   if (!sharedScans) {
-    const loader = new TextureLoader();
-    sharedScans = loader.load("/media/river-scans.webp", (t) => {
-      t.colorSpace = SRGBColorSpace;
-      t.anisotropy = 2;
-      fireReady();
-    });
-    if (sharedScans) {
-      sharedScans.colorSpace = SRGBColorSpace;
-      sharedScans.anisotropy = 2;
-    }
-    sharedScansPbr = loader.load("/media/river-scans-pbr.webp", (t) => {
-      t.colorSpace = NoColorSpace;
-      t.anisotropy = 2;
-      fireReady();
-    });
-    if (sharedScansPbr) {
-      sharedScansPbr.colorSpace = NoColorSpace;
-      sharedScansPbr.anisotropy = 2;
-    }
-    sharedLeaves = loader.load("/media/river-leaves.webp", (t) => {
-      t.colorSpace = SRGBColorSpace;
-      fireReady();
-    });
-    if (sharedLeaves) sharedLeaves.colorSpace = SRGBColorSpace;
+    sharedScans = loadAtlas("/media/river-scans.webp", SRGBColorSpace, 4, fireReady);
+    sharedScansPbr = loadAtlas("/media/river-scans-pbr.webp", NoColorSpace, 4, fireReady);
+    sharedLeaves = loadAtlas("/media/river-leaves.webp", SRGBColorSpace, 4, fireReady);
   }
   return { scans: sharedScans, scansPbr: sharedScansPbr, leaves: sharedLeaves };
 }
@@ -235,11 +214,17 @@ export function createScanMaterial(opts: ScanMaterialOptions): MeshStandardMater
     emissiveIntensity: opts.emissiveIntensity ?? 0,
   });
 
+  // Three keys programs on the source of onBeforeCompile, which is the same text for every kind.
+  // Without this, canopies were drawn with whichever foliage program compiled first.
+  mat.customProgramCacheKey = () => `scan:${opts.kind}:${opts.wind ? "wind" : "still"}`;
   mat.onBeforeCompile = (shader) => {
-    shader.uniforms.uScanPbr = { value: isCanopy ? null : tex.scansPbr };
+    if (!isCanopy) shader.uniforms.uScanPbr = { value: tex.scansPbr };
+    // Uniforms, not constants: rocks, cliffs and quays share one program.
+    shader.uniforms.uTintWeight = { value: tintWeight };
+    shader.uniforms.uNormalGain = { value: normalScale };
     shader.uniforms.uWind = opts.wind ?? { value: 0 };
 
-    let vs = shader.vertexShader;
+    let vs = "uniform float uTintWeight;\n" + shader.vertexShader;
     if (!isSolid) {
       vs = "varying vec3 vViewCrownDir;\n" + vs;
     }
@@ -278,7 +263,7 @@ export function createScanMaterial(opts: ScanMaterialOptions): MeshStandardMater
            vec3 instCol = clamp(instanceColor.xyz, vec3(0.45), vec3(1.02));
            float instLuma = dot(instCol, vec3(0.2126, 0.7152, 0.0722));
            instCol = mix(instCol, instCol * (0.78 / max(instLuma, 0.001)), smoothstep(0.78, 1.0, instLuma));
-           vColor.xyz = color.xyz * mix(vec3(1.0), instCol, ${tintWeight.toFixed(2)});
+           vColor.xyz = color.xyz * mix(vec3(1.0), instCol, uTintWeight);
          #endif
        #endif`,
     );
@@ -290,7 +275,7 @@ export function createScanMaterial(opts: ScanMaterialOptions): MeshStandardMater
     }
     if (!isCanopy) {
       fs =
-        "uniform sampler2D uScanPbr;\n" +
+        "uniform sampler2D uScanPbr;\nuniform float uNormalGain;\n" +
         fs.replace(
           "#include <roughnessmap_fragment>",
           `#include <roughnessmap_fragment>
@@ -306,7 +291,7 @@ export function createScanMaterial(opts: ScanMaterialOptions): MeshStandardMater
       : `
            #ifdef USE_MAP
              vec2 sn = scanPbr.rg * 2.0 - 1.0;
-             vec3 mapN = normalize(vec3(sn * ${normalScale.toFixed(2)}, sqrt(max(0.01, 1.0 - dot(sn, sn)))));
+             vec3 mapN = normalize(vec3(sn * uNormalGain, sqrt(max(0.01, 1.0 - dot(sn, sn)))));
              vec3 q0 = dFdx(-vViewPosition.xyz);
              vec3 q1 = dFdy(-vViewPosition.xyz);
              vec2 st0 = dFdx(vMapUv.st);

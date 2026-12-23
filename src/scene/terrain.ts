@@ -7,9 +7,9 @@ import {
   MeshStandardMaterial,
   NoColorSpace,
   SRGBColorSpace,
-  TextureLoader,
   type Texture,
 } from "three";
+import { loadAtlas } from "./assets";
 import { S_MIN, terrainZones } from "./river";
 import { syncZonesToWasm, wasmTerrainChunk } from "./wasmAssets";
 
@@ -349,18 +349,9 @@ export const groundGLSL = /* glsl */ `
   }
 `;
 
-export function textureTerrain(material: MeshStandardMaterial, invalidate: () => void): { ground: Texture; pbr: Texture } {
-  const loader = new TextureLoader();
-  const atlas = loader.load("/media/river-ground.jpg", () => invalidate());
-  const pbrAtlas = loader.load("/media/river-ground-pbr.webp", () => invalidate());
-  if (atlas) {
-    atlas.colorSpace = SRGBColorSpace;
-    atlas.anisotropy = 2;
-  }
-  if (pbrAtlas) {
-    pbrAtlas.colorSpace = NoColorSpace;
-    pbrAtlas.anisotropy = 2;
-  }
+export function textureTerrain(material: MeshStandardMaterial, invalidate: () => void): { ground?: Texture; pbr?: Texture } {
+  const atlas = loadAtlas("/media/river-ground.jpg", SRGBColorSpace, 4, invalidate);
+  const pbrAtlas = loadAtlas("/media/river-ground-pbr.webp", NoColorSpace, 4, invalidate);
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uGroundAtlas = { value: atlas };
     shader.uniforms.uGroundPbrAtlas = { value: pbrAtlas };

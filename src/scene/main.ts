@@ -10,15 +10,17 @@ import {
   Raycaster,
   Scene,
   SRGBColorSpace,
-  Vector2, Vector3, Frustum, Matrix4,
-  WebGLRenderer, TextureLoader,
-  InstancedMesh, PCFSoftShadowMap, Group, Mesh, Texture, Material, WebGLRenderTarget, HalfFloatType, BufferGeometry, BufferAttribute,
+  Vector2, Vector3,
+  WebGLRenderer,
+  DoubleSide, FrontSide, InstancedMesh, PCFShadowMap, Group, Mesh, MeshBasicMaterial, Object3D, PlaneGeometry, Texture, Material, VideoTexture,
+  WebGLRenderTarget, HalfFloatType, BufferGeometry, BufferAttribute,
 } from "three";
 import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
 import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
 import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
+import { atlasesReady, loadAtlas } from "./assets";
 import { createAtmosphere, sampleAtmosphere } from "./atmosphere";
 import { CameraRig } from "./camera";
 import { FrameClock } from "./frameClock";
@@ -27,12 +29,13 @@ import { createIBL } from "./ibl";
 import { Landmarks, lighthouseV, registerZones, type PickType, type SceneData } from "./landmarks";
 import { smoothstep } from "./math";
 import { Particles } from "./particles";
-import { disposeSharedScanTextures, ensureScanTextures } from "./scanPack";
+import { Governor, GpuTimer, rememberedTier, rememberTier } from "./quality";
+import { disposeSharedScanTextures, ensureScanTextures, scanGeometry } from "./scanPack";
 import { createSky, updateSky } from "./sky";
 import { textureTerrain, terrainJobs, createTerrainMaterial, type Quality } from "./terrain";
 import { S_MIN, terrainZones, frameAt, waterLevel } from "./river";
 import { fontsReady } from "./textures";
-import { type ForestMaps, buildVegetation, makeGrove, groveDetail, breeze } from "./vegetation";
+import { type ForestMaps, buildVegetation, makeGrove, groveDetail, breeze, disposeForest, forestMaterials } from "./vegetation";
 import { initWasmAssets } from "./wasmAssets";
 import { waterRange, buildRiver, buildSea, createWaterMaterial, updateWaterMaterial, WaterLights } from "./water";
 
@@ -96,22 +99,27 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const quality = detectQuality();
   const mobile = quality === "low";
   const floor = mobile ? 0 : 1;
+  const ceiling = mobile ? 1 : 3;
   let tier = mobile ? 1 : window.devicePixelRatio > 1.5 ? 3 : 2;
-  try {
-    const saved = sessionStorage.getItem("river-quality-v3");
-    if (saved && /^[0-3]$/.test(saved)) tier = Math.max(floor, Math.min(tier, Number(saved)));
-  } catch { /* storage may be blocked */ }
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const progress = (p: number) => opts.onProgress?.(p);
 
   const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "default" });
-  const limit = (inMotion: boolean) => {
-    void inMotion;
+  const machine = (() => {
+    const gl = renderer.getContext();
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    const name = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+    return `${name} @${window.devicePixelRatio || 1}`;
+  })();
+  tier = Math.max(floor, Math.min(ceiling, rememberedTier(machine) ?? tier));
+  const governor = new Governor(tier, floor, ceiling);
+  const gpu = new GpuTimer(renderer.getContext() as WebGL2RenderingContext);
+  const limit = () => {
     const pixels = [580000, 1296000, 1950000, 2900000][tier];
     return Math.min(window.devicePixelRatio || 1, [1, 1, 1.25, 1.5][tier],
       Math.sqrt(pixels / Math.max(1, innerWidth * innerHeight)));
   };
-  let dpr = limit(false);
+  let dpr = limit();
   renderer.setPixelRatio(dpr);
   renderer.setSize(window.innerWidth, window.innerHeight, false);
   renderer.outputColorSpace = SRGBColorSpace;
@@ -123,17 +131,32 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const camera = new PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.5, 7000);
 
   const fonts = fontsReady();
+  // Ask for the atlases before the world is built: that work blocks the page, and requests made
+  // after it only left once it was done.
+  let invalid = true;
+  const invalidate = () => { invalid = true; };
+  const terrainMaterial = createTerrainMaterial();
+  const { ground: soil, pbr: soilPbr } = textureTerrain(terrainMaterial, invalidate);
+  const scanTex = ensureScanTextures(invalidate);
+  const silhouettes = loadAtlas("/media/river-silhouettes.webp", SRGBColorSpace, 4, invalidate);
+  // On the materials from the start. Adding a map later means another shader.
+  const maps: ForestMaps = { ground: soil, leaves: scanTex.leaves, silhouettes };
   await initWasmAssets();
   registerZones(data);
   const ground = new Group();
   scene.add(ground);
-  const terrainMaterial = createTerrainMaterial();
-  const terrain = terrainJobs(terrainMaterial, quality);
-  const queue: { s: number; build: () => Mesh | Group }[] = [...terrain];
+  const queue: { s: number; build: () => Mesh | Group }[] = terrainJobs(terrainMaterial, quality);
   let worker: Worker | undefined;
   let workerTimeout = 0;
   const groves: [number,number][] = [];
   const pending = new Set<number>();
+  let shadowS = -Infinity;
+  const addGround = (chunk: Mesh | Group, s: number) => {
+    ground.add(chunk);
+    invalid = true;
+    // Only stretches inside the shadow box change the shadows.
+    if (Math.abs(s - rig.s) < 420) shadowS = -Infinity;
+  };
   const stopWorker = () => {
     clearTimeout(workerTimeout);
     worker?.terminate();
@@ -157,8 +180,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
         if (index < 0) return;
         if (data.grove) {
           queue.splice(index, 1);
-          ground.add(makeGrove(data.grove,s));
-          invalid = true;
+          addGround(makeGrove(data.grove,s), s);
           return;
         }
         const g = new BufferGeometry();
@@ -171,10 +193,10 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
         const mesh = new Mesh(g, terrainMaterial);
         mesh.matrixAutoUpdate = false;
         mesh.receiveShadow = true;
+        mesh.layers.enable(1); // the water mirrors it, like the stretches built here
         mesh.userData.s = s;
         queue.splice(index, 1);
-        ground.add(mesh);
-        invalid = true;
+        addGround(mesh, s);
       };
       workerTimeout = window.setTimeout(stopWorker, 12000);
       worker.postMessage({ centers, groves, quality, zones: terrainZones() });
@@ -189,16 +211,19 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   }
   function prepare(s: number, initial = false) {
     queue.sort((a, b) => Math.abs(b.s - s) - Math.abs(a.s - s));
-    const until = performance.now() + 4;
     for (let i = queue.length - 1; i >= 0; i--) {
       const job = queue[i];
       const distance = Math.abs(job.s - s);
       if (initial && distance > 620) break;
-      if (!initial && distance > 540 && performance.now() >= until) break;
       if (pending.has(job.s) && distance > 540) continue;
       pending.delete(job.s);
       queue.splice(i, 1);
-      ground.add(job.build());
+      if (initial) ground.add(job.build());
+      else {
+        // One per frame. A stretch takes tens of milliseconds and there is always another frame.
+        addGround(job.build(), job.s);
+        break;
+      }
     }
   }
   progress(0.1);
@@ -217,42 +242,6 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
 
   const glow = new GlowField(1200);
   const lights = new WaterLights();
-  let invalid = true;
-  const invalidate = () => { invalid = true; };
-  const maxAniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
-  const applyAniso = (t?: Texture) => {
-    if (!t || t.anisotropy === maxAniso) return;
-    t.anisotropy = maxAniso;
-    if (t.image) t.needsUpdate = true;
-  };
-  const maps: ForestMaps = {};
-  const { ground: soil, pbr: soilPbr } = textureTerrain(terrainMaterial, () => {
-    applyAniso(soil);
-    applyAniso(soilPbr);
-    maps.ground = soil;
-    invalidate();
-  });
-  applyAniso(soil);
-  applyAniso(soilPbr);
-  maps.ground = soil;
-  const scanTex = ensureScanTextures(() => {
-    applyAniso(scanTex.scans);
-    applyAniso(scanTex.scansPbr);
-    applyAniso(scanTex.leaves);
-    maps.leaves = scanTex.leaves;
-    invalidate();
-  });
-  applyAniso(scanTex.scans);
-  applyAniso(scanTex.scansPbr);
-  applyAniso(scanTex.leaves);
-  maps.leaves = scanTex.leaves;
-  const silhouettes = new TextureLoader().load("/media/river-silhouettes.webp", (t) => {
-    t.colorSpace = SRGBColorSpace;
-    applyAniso(t);
-    maps.silhouettes = t;
-    invalidate();
-  });
-  applyAniso(silhouettes);
   const landmarks = new Landmarks(data, glow, lights, quality, invalidate);
   scene.add(landmarks.group);
   landmarks.group.traverse(o => {
@@ -279,8 +268,8 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   key.layers.enable(1);
   scene.add(key, key.target);
   // Only nearby casters enter the sun pass. Snap its origin to avoid crawl.
-  renderer.shadowMap.enabled = !mobile && tier >= 1;
-  renderer.shadowMap.type = PCFSoftShadowMap;
+  renderer.shadowMap.enabled = !mobile;
+  renderer.shadowMap.type = PCFShadowMap;
   renderer.shadowMap.autoUpdate = false;
   key.shadow.mapSize.setScalar(tier >= 3 ? 2048 : 1024);
   Object.assign(key.shadow.camera, { left: -54, right: 54, top: 54, bottom: -54, near: 1, far: 850 });
@@ -288,18 +277,19 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   key.shadow.normalBias = 0.08;
   key.shadow.bias = -0.00025;
   key.shadow.intensity = 0.86;
-  let shadowS = -Infinity;
+  // Never toggled. Dropping the shadow at nightfall recompiled every lit material in one frame;
+  // its intensity already reaches zero before that.
+  key.castShadow = !mobile;
   const hemi = new HemisphereLight(0xffffff, 0x444444, 1);
   scene.add(hemi);
   hemi.layers.enable(1);
-  const ibl = createIBL(renderer);
+  let ibl = createIBL(renderer);
   progress(0.9);
 
   let composer: EffectComposer | null = null;
   let bloom: UnrealBloomPass | null = null;
   let gradePass: ShaderPass | null = null;
   const canBloom = !mobile && renderer.extensions.has("EXT_color_buffer_float");
-  const bloomRatio = () => dpr;
   const fitBloom = (w: number, h: number) => {
     if (!bloom) return;
     const bw = Math.max(1, Math.round(w * 0.5));
@@ -318,7 +308,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     gradePass = new ShaderPass(FilmicGradeShader);
     composer.addPass(gradePass);
     composer.addPass(new OutputPass());
-    composer.setPixelRatio(bloomRatio());
+    composer.setPixelRatio(dpr);
     composer.setSize(innerWidth, innerHeight);
     fitBloom(innerWidth, innerHeight);
   }
@@ -326,29 +316,25 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const rig = new CameraRig(camera, landmarks.pois);
   const atmo = createAtmosphere();
 
-  let moving = false;
-  let prevW = 0;
-  let prevH = 0;
+  let drawn = "";
   const resize = () => {
     const w = window.innerWidth;
     const h = window.innerHeight;
     camera.aspect = w / h;
     camera.fov = w / h < 0.8 ? 68 : w / h < 1.2 ? 62 : 55;
     camera.updateProjectionMatrix();
-    dpr = limit(moving);
+    dpr = limit();
+    // Setting a canvas size clears it, even to the same size.
+    const size = `${w} ${h} ${dpr}`;
+    if (size === drawn) return;
+    drawn = size;
     renderer.setPixelRatio(dpr);
     renderer.setSize(w, h, false);
     if (composer) {
-      if (w === prevW && h === prevH) {
-        composer.setPixelRatio(bloomRatio());
-      } else {
-        composer.setPixelRatio(bloomRatio());
-        composer.setSize(w, h);
-      }
+      composer.setPixelRatio(dpr);
+      composer.setSize(w, h);
       fitBloom(w, h);
     }
-    prevW = w;
-    prevH = h;
   };
   resize();
   window.addEventListener("resize", resize);
@@ -391,7 +377,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   let raf = 0;
   let last = performance.now();
   let time = 0;
-  let changed = -Infinity, previous = NaN, lastResize = -Infinity;
+  let changed = -Infinity, previous = NaN;
   let ready = false;
   const clock = new FrameClock();
   let lost = false;
@@ -399,11 +385,16 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     event.preventDefault();
     lost = true;
     clock.reset();
+    gpu.lost();
     landmarks.pauseAll();
     document.documentElement.classList.add("no-webgl");
   };
   const onRestore = () => {
     lost = false;
+    // Everything else is uploaded again on demand, but these were drawn once on the old context.
+    ibl.dispose();
+    ibl = createIBL(renderer);
+    shadowS = -Infinity;
     invalid = true;
     last = performance.now();
     document.documentElement.classList.remove("no-webgl");
@@ -417,6 +408,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const timings: number[] = [];
   const history: number[] = [];
   let peakCalls = 0;
+  let gpuMs: number | undefined;
   let tour: {fps:number; p95:number; peakCalls:number} | undefined;
   const benchmarking = stats && !reduced && new URLSearchParams(location.search).has("riverTour");
   let first = 0, lastReport = 0, lcp = 0, eventMax = 0, cls = 0, shiftStart = -Infinity, lastShift = -Infinity, shifts = 0;
@@ -453,14 +445,34 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const buffer = new Vector2();
   window.addEventListener("resize", invalidate);
   let watching = false;
-  const frame = (now: number) => {
+  // One loop, whoever asks for it: returning to the tab while the scene was still compiling
+  // used to leave two running for the rest of the visit.
+  const schedule = () => {
+    cancelAnimationFrame(raf);
     raf = requestAnimationFrame(frame);
+  };
+  let applied = tier, remembered = -1;
+  /** Before drawing, never after: resizing clears the canvas, and an empty frame was shown. */
+  const applyTier = () => {
+    applied = tier;
+    const size = tier >= 3 ? 2048 : 1024;
+    if (key.shadow.mapSize.x !== size) {
+      key.shadow.mapSize.setScalar(size);
+      key.shadow.dispose();
+      key.shadow.map = null;
+    }
+    shadowS = -Infinity;
+    resize();
+    clock.skip();
+  };
+  const frame = (now: number) => {
+    schedule();
     if (lost) return;
     const target = opts.getTargetS();
     if (target !== previous || hoverDirty) changed = now;
     previous = target;
     const elapsed = now - last;
-    const active = now - changed < 850 || Math.abs(target - rig.s) > 0.12 || (!reduced && time < 3.3);
+    const active = now - changed < 850 || Math.abs(target - rig.s) > 0.12 || !rig.settled || (!reduced && time < 3.3);
     if (player?.open) {
       if (!watching) landmarks.pauseAll();
       clock.reset();
@@ -473,11 +485,8 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     if (!force && reduced && !hoverDirty && Math.abs(target - rig.s) < 0.01) return;
     if (!clock.due(now, active, force)) return;
     invalid = false;
-    if (!reduced && moving !== active && now - lastResize > 1000) {
-      moving = active;
-      if (Math.abs(dpr - limit(active)) > 0.08) resize();
-      lastResize = now;
-    }
+    if (!active && !reduced && governor.rise(now)) tier = governor.tier;
+    if (tier !== applied) applyTier();
     const dt = Math.max(0, Math.min(0.075, elapsed / 1000));
     last = now;
     if (!reduced) time += dt;
@@ -491,45 +500,10 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       const center = chunk.userData.s ?? chunk.children[0]?.userData.s;
       const distance = Math.abs(center - rig.s);
       const show = distance < 1470;
-      if (show) {
-        if (chunk.userData.resident === false) {
-          if (chunk.name === "vegetation" && chunk.userData.grove) {
-            const rebuilt = makeGrove(chunk.userData.grove, center);
-            ground.remove(chunk);
-            ground.add(rebuilt);
-            rebuilt.userData.resident = true;
-            groveDetail(rebuilt, rig.s, tier, camera.position, maps);
-            continue;
-          }
-          const job = terrain.find((j) => j.s === center);
-          if (job) {
-            const rebuilt = job.build();
-            ground.remove(chunk);
-            ground.add(rebuilt);
-            rebuilt.userData.resident = true;
-            continue;
-          }
-        }
-        chunk.visible = true;
-        chunk.userData.resident = true;
-        if (chunk.name === "vegetation") groveDetail(chunk as Group,rig.s,tier,camera.position,maps);
-      } else {
-        chunk.visible = false;
-        if (distance > 1670 && chunk.userData.resident) {
-          // Release GPU buffers. CPU arrays are reusable on reverse navigation.
-          chunk.userData.resident = false;
-          chunk.traverse(o => {
-            if (!(o instanceof Mesh)) return;
-            o.geometry.dispose();
-            o.userData.near?.dispose();
-            o.userData.far?.dispose();
-            if (o instanceof InstancedMesh) o.dispose();
-            if (chunk.name === "vegetation" && o.material) {
-              for (const m of [o.material].flat()) m.dispose();
-            }
-          });
-        }
-      }
+      // Hidden, not released. Rebuilding a stretch on the way back cost up to 58 ms, and the
+      // buffers of the whole river take less memory than one of its atlases.
+      chunk.visible = show;
+      if (show && chunk.name === "vegetation") groveDetail(chunk as Group,rig.s,tier,camera.position,maps);
     }
     sea.visible = rig.s > 1950;
     sampleAtmosphere(rig.s, atmo);
@@ -542,11 +516,12 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     renderer.toneMappingExposure = Math.max(1.02, Math.min(1.20, atmo.exposure * 1.02));
     key.color.copy(atmo.lightColor);
     key.intensity = atmo.lightI;
-    const sun = !mobile && tier >= 1 && atmo.night < 0.64;
-    const switched = key.castShadow !== sun;
-    key.castShadow = sun;
     key.shadow.intensity = 0.86 * smoothstep(0.62, 0.28, atmo.night);
-    if (sun && (switched || force || Math.abs(rig.s - shadowS) > 10)) {
+    const shaded = !mobile && key.shadow.intensity > 0;
+    if (!shaded) {
+      shadowS = -Infinity;
+      key.target.position.copy(camera.position);
+    } else if (Math.abs(rig.s - shadowS) > 10) {
       shadowS = rig.s;
       camera.getWorldDirection(aim).multiplyScalar(38).add(camera.position);
       const texel = 108 / key.shadow.mapSize.x;
@@ -557,7 +532,6 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       );
       renderer.shadowMap.needsUpdate = true;
     }
-    if (!sun) key.target.position.copy(camera.position);
     key.position.copy(key.target.position).addScaledVector(atmo.lightDir,400);
     hemi.color.copy(atmo.hemiSky);
     hemi.groundColor.copy(atmo.hemiGround);
@@ -576,6 +550,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     waterSpeed += (Math.min(1, Math.abs(rig.s-oldS)/Math.max(0.01,dt*28))-waterSpeed)*Math.min(1,dt*5);
     oldS = rig.s;
     u.uWake.value = reduced || rig.s < 110 || rig.s > 2690 ? 0 : waterSpeed;
+    gpu.begin();
     const mirror = !lost && tier >= 3 && !mobile && rig.s > 520;
     u.uReflect.value = mirror ? 1 : 0;
     if (mirror && (force || now - reflectedAt > 85 || Math.abs(reflectedS - rig.s) > 6)) {
@@ -606,14 +581,9 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     }
     glow.update(time, 0.35 + 0.75 * atmo.lamps, bufferH, camera.fov);
     particles.update(time, bufferH / 2 / Math.tan((camera.fov * Math.PI) / 360), atmo.lamps, rig.s);
-    if (!composer && canBloom && tier >= 1) initBloom();
-    if (composer && tier < 1) {
-      composer.passes.forEach(p => p.dispose());
-      composer.dispose();
-      composer = null;
-      bloom = null;
-      gradePass = null;
-    }
+    // The composer stays at every level. Drawing straight to the canvas needs another version of
+    // every shader, and that freeze would land on a machine that is already struggling.
+    if (bloom) bloom.enabled = tier >= 1;
     if (bloom) bloom.strength = 0.22 + 0.14 * atmo.lamps + 0.08 * atmo.night;
     if (gradePass) gradePass.uniforms.uTime.value = reduced ? 0 : time;
 
@@ -623,9 +593,9 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       canvas.style.cursor = over ? "pointer" : "";
     }
 
-    if (composer && tier >= 1) {
-      composer.render();
-    } else renderer.render(scene, camera);
+    if (composer) composer.render();
+    else renderer.render(scene, camera);
+    gpu.end();
     if (!ready) {
       ready = true;
       first = Math.round(performance.now());
@@ -657,36 +627,24 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
         timings.length = 0;
         const {render,memory} = renderer.info;
         const s = Math.round(rig.s);
-        canvas.dataset.stats = JSON.stringify({fps,p95,tier,dpr,s,first,lcp,cls,eventMax,tour,...render,...memory});
+        canvas.dataset.stats = JSON.stringify({fps,p95,gpu:gpuMs,tier,dpr,s,first,lcp,cls,eventMax,tour,...render,...memory});
         panel.textContent = [
-          `s ${s} · Q${tier} · DPR ${dpr.toFixed(2)} · ${fps??"–"} fps · p95 ${p95??"–"} ms`,
+          `s ${s} · Q${tier} · DPR ${dpr.toFixed(2)} · ${fps??"–"} fps · p95 ${p95??"–"} ms · GPU ${gpuMs?.toFixed(1)??"–"} ms`,
           `${render.calls} calls · ${Math.round(render.triangles/1000)}k tri · ${memory.geometries} geo · ${memory.textures} tex`,
           `3D ${first} ms · LCP ${Math.round(lcp)||"–"} · CLS ${cls.toFixed(3)} · event max ${eventMax||"–"}`
         ].join("\n") + (tour ? `\nΣ ${tour.fps} fps · p95 ${tour.p95} ms · max ${tour.peakCalls} calls` : "");
       }
     }
     if (force || reduced || now - first < 2200) {
-      clock.reset();
+      clock.skip();
       return;
     }
-    const fps = clock.sample(now, active);
-    if (fps !== undefined) {
-      const before = tier;
-      tier = clock.nextTier(fps, tier, mobile ? 1 : 3, floor);
-      if (tier !== before) {
-        const shadowSize = tier >= 3 ? 2048 : 1024;
-        if (key.shadow.mapSize.x !== shadowSize) {
-          key.shadow.mapSize.setScalar(shadowSize);
-          key.shadow.dispose();
-          key.shadow.map = null;
-          shadowS = -Infinity;
-        }
-        resize();
-        if (tier >= 2) {
-          try { sessionStorage.setItem("river-quality-v3", String(tier)); } catch { /* optional */ }
-        }
-      }
-    }
+    const measured = clock.sample(now, active);
+    if (!measured) return;
+    gpuMs = gpu.take();
+    if (governor.read(measured, clock.period, now, gpuMs)) tier = governor.tier;
+    else if (!governor.proven) return;
+    if (tier !== remembered) rememberTier(machine, remembered = tier);
   };
 
   const onVisibility = () => {
@@ -696,10 +654,104 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       landmarks.pauseAll();
     } else {
       last = performance.now();
-      raf = requestAnimationFrame(frame);
+      if (ready) schedule();
     }
   };
   document.addEventListener("visibilitychange", onVisibility);
+
+  /**
+   * Three draws all opaque casters with a single depth material, and only picks its shader again
+   * when a plain mesh follows an instanced one. Which variants exist therefore depends on the
+   * order things are drawn in, so this goes through all of them.
+   */
+  function shadowCasters() {
+    const group = new Group();
+    const shape = new PlaneGeometry(0.01, 0.01);
+    const kinds = [FrontSide, DoubleSide].flatMap(side => [null, maps.ground ?? null].map(map =>
+      new MeshBasicMaterial({ side, map })));
+    for (const material of [...kinds, kinds[0]]) {
+      for (const mesh of [new InstancedMesh(shape, material, 1), new Mesh(shape, material)]) {
+        mesh.castShadow = true;
+        mesh.frustumCulled = false;
+        group.add(mesh);
+      }
+    }
+    return group;
+  }
+
+  /**
+   * Build every shader and upload every buffer behind the static cover. What is left for later
+   * shows up as a frozen frame halfway down the river: one shader can take over 100 ms.
+   */
+  async function warmUp() {
+    // Shaders depend on the lights, the environment, the shadows and the buffer drawn into, so
+    // the scene has to be in the state it will be drawn in.
+    sampleAtmosphere(rig.s, atmo);
+    ibl.update(scene, rig.s, atmo, hemi);
+    if (canBloom) initBloom();
+    // Things that only exist further down: the canopy of a tree seen up close, a playing screen.
+    const spare = new Group();
+    const { canopy, solid } = forestMaterials();
+    for (const [geometry, material] of [[scanGeometry("pines_canopy"), canopy], [scanGeometry("pines_trunk"), solid]] as const) {
+      const tree = new InstancedMesh(geometry, material, 1);
+      tree.setColorAt(0, atmo.fog);
+      tree.castShadow = material === solid;
+      tree.receiveShadow = true;
+      spare.add(tree);
+    }
+    const playing = new VideoTexture(document.createElement("video"));
+    playing.colorSpace = SRGBColorSpace;
+    spare.add(new Mesh(new PlaneGeometry(), new MeshBasicMaterial({ map: playing, toneMapped: false })));
+    scene.add(spare);
+    for (const chunk of ground.children) {
+      if (chunk.name === "vegetation") groveDetail(chunk as Group, rig.s, tier, camera.position, maps);
+    }
+
+    const shown = new Map<Object3D, boolean>();
+    const culled: Object3D[] = [];
+    const drawn = new Map<BufferGeometry, { start: number; count: number }>();
+    const instances = new Map<InstancedMesh, number>();
+    scene.traverse(o => {
+      shown.set(o, o.visible);
+      o.visible = true;
+      if (o.frustumCulled) culled.push(o);
+      o.frustumCulled = false;
+      // One triangle each. The whole buffer is uploaded anyway, and the whole forest at once
+      // would be three hundred million of them.
+      const { geometry } = o as Mesh;
+      if (geometry?.isBufferGeometry && !drawn.has(geometry)) {
+        drawn.set(geometry, { ...geometry.drawRange });
+        geometry.setDrawRange(0, 3);
+      }
+      if (o instanceof InstancedMesh) {
+        instances.set(o, o.count);
+        o.count = Math.min(1, o.count);
+      }
+    });
+    // The scene is drawn to half floats with the composer and straight to the canvas without it.
+    // A few pixels are enough either way.
+    const target = composer ? new WebGLRenderTarget(4, 4, { type: HalfFloatType }) : null;
+    renderer.setRenderTarget(target);
+    const compiled = renderer.compileAsync(scene, camera).catch(() => {});
+    renderer.setRenderTarget(null);
+    await Promise.race([compiled, new Promise(resolve => setTimeout(resolve, 6000))]);
+    if (!mobile) spare.add(shadowCasters());
+    // Drawing is what uploads the buffers and builds the shadow shaders.
+    renderer.shadowMap.needsUpdate = !mobile;
+    renderer.setRenderTarget(target);
+    renderer.setScissor(0, 0, 4, 4);
+    renderer.setScissorTest(true);
+    renderer.render(scene, camera);
+    renderer.setScissorTest(false);
+    renderer.setRenderTarget(null);
+    target?.dispose();
+    for (const [o, visible] of shown) o.visible = visible;
+    for (const [geometry, { start, count }] of drawn) geometry.setDrawRange(start, count);
+    for (const [mesh, count] of instances) mesh.count = count;
+    for (const o of culled) o.frustumCulled = true;
+    // Kept, hidden, so that its shaders are not freed.
+    spare.visible = false;
+  }
 
   // dev only: lets a test read the camera from the console
   if (import.meta.env.DEV) (window as unknown as { __camera: PerspectiveCamera }).__camera = camera;
@@ -707,18 +759,11 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   rig.jump(opts.getTargetS());
   rig.update(rig.s, 0, 0, reduced);
   camera.updateMatrixWorld();
-  // Compile just the initial frustum, under the static cover.
-  if (renderer.extensions.has("KHR_parallel_shader_compile")) {
-    const frustum = new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
-    const nearby = new Group();
-    scene.traverseVisible(o => {
-      if (o instanceof Mesh && frustum.intersectsObject(o)) nearby.children.push(o);
-    });
-    await renderer.compileAsync(nearby, camera, scene).catch(() => {});
-    nearby.children.length = 0;
-  }
+  await atlasesReady(3000);
+  await warmUp();
   last = performance.now();
   frame(last);
+  if (document.hidden) cancelAnimationFrame(raf);
   return {
     jump: (s: number) => rig.jump(s),
     dispose() {
@@ -754,8 +799,9 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       composer?.passes.forEach(p => p.dispose());
       composer?.dispose();
       ibl.dispose();
+      disposeForest();
       disposeSharedScanTextures();
-      if (!textures.has(silhouettes)) silhouettes?.dispose();
+      silhouettes?.dispose();
       soil?.dispose();
       soilPbr?.dispose();
       reflection.dispose();

@@ -10,6 +10,7 @@ import {
   Color,
   ConeGeometry,
   CylinderGeometry,
+  DataTexture,
   DoubleSide,
   Euler,
   Float32BufferAttribute,
@@ -39,6 +40,7 @@ import { dockS, dockSide, lanternS, milestoneS, S, screenS } from "./layout";
 import { rng, smoothstep } from "./math";
 import { WATERFALLS, addZone, frameAt, halfWidth, heightAt, riverDepth, waterLevel } from "./river";
 import { wasmProp, type PropKey } from "./wasmAssets";
+import { loadAtlas } from "./assets";
 import { createScanMaterial, scanGeometry } from "./scanPack";
 import { labelTexture, signTexture } from "./textures";
 import { paint, rockGeometry } from "./vegetation";
@@ -164,6 +166,14 @@ function boatGeometry(hex: string) {
   return mergeGeometries([paint(hull, hex), paint(new BoxGeometry(0.4, 0.12, 1.1).translate(0.4, 0.2, 0), "#7a5a3f")])!;
 }
 
+/** Unlit cloth: what a cinema screen shows until its poster arrives. */
+function blankScreen(): DataTexture {
+  const tex = new DataTexture(new Uint8Array([238, 232, 222, 255]), 1, 1);
+  tex.colorSpace = SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /** Procedural window interior texture: draped linen curtains, warm room bounce, dark cedar mullions. */
 function createWindowTexture(): CanvasTexture | undefined {
   if (typeof document === "undefined" || typeof CanvasTexture === "undefined") return undefined;
@@ -259,6 +269,7 @@ export class Landmarks {
   private condor = new Group();
   private gulls?: { mesh: InstancedMesh; center: Vector3 };
   private driftPose = new Object3D();
+  private blankScreen = blankScreen();
   private tmp = new Vector3();
 
   constructor(
@@ -277,21 +288,11 @@ export class Landmarks {
       this.windowMat.emissiveMap = this.windowTex;
       this.windowMat.needsUpdate = true;
     }
-    const loader = new TextureLoader();
-    this.craftTex = loader.load("/media/river-craft.webp", () => {
+    const redraw = () => {
       if (!this.disposed) this.invalidate();
-    });
-    if (this.craftTex) {
-      this.craftTex.colorSpace = SRGBColorSpace;
-      this.craftTex.anisotropy = 4;
-    }
-    this.craftPbrTex = loader.load("/media/river-craft-pbr.webp", () => {
-      if (!this.disposed) this.invalidate();
-    });
-    if (this.craftPbrTex) {
-      this.craftPbrTex.colorSpace = NoColorSpace;
-      this.craftPbrTex.anisotropy = 4;
-    }
+    };
+    this.craftTex = loadAtlas("/media/river-craft.webp", SRGBColorSpace, 4, redraw);
+    this.craftPbrTex = loadAtlas("/media/river-craft-pbr.webp", NoColorSpace, 4, redraw);
     const craftUniform = { value: this.craftTex };
     const craftPbrUniform = { value: this.craftPbrTex };
     this.solid.onBeforeCompile = (shader) => {
@@ -1048,7 +1049,8 @@ export class Landmarks {
     this.glow.add(proj.clone().addScaledVector(face, -0.6), new Color("#dfe8ff"), 2.6, 1.5, -1);
 
     // the screen itself (cleanly fitted inside the landscape frame)
-    const mat = new MeshBasicMaterial({ color: new Color(1.18, 1.18, 1.18) });
+    // Always textured, so that neither the poster nor the video needs a new shader on arrival.
+    const mat = new MeshBasicMaterial({ color: new Color(1.18, 1.18, 1.18), map: this.blankScreen });
     mat.toneMapped = false;
     const panel = new Mesh(new PlaneGeometry(w, h), mat);
     panel.position.copy(center).addScaledVector(face, 0.03);
@@ -1535,19 +1537,21 @@ export class Landmarks {
       if (d < 550 && !sc.requested) {
         sc.requested = true;
         new TextureLoader().load(sc.still, t => {
-          if (this.disposed) return t.dispose();
           t.colorSpace = SRGBColorSpace;
-          sc.poster = t;
-          if (sc.videoTex) return;
-          const mat = sc.panel.material as MeshBasicMaterial;
-          mat.map = t;
-          mat.needsUpdate = true;
-          this.invalidate();
+          // Decoding happens off the main thread here, and inside a frame otherwise.
+          const show = () => {
+            if (this.disposed) return t.dispose();
+            sc.poster = t;
+            if (sc.videoTex) return;
+            (sc.panel.material as MeshBasicMaterial).map = t;
+            this.invalidate();
+          };
+          (t.image as HTMLImageElement).decode().then(show, show);
         });
       }
       if (sc.video && d > 440) {
         const mat = sc.panel.material as MeshBasicMaterial;
-        mat.map = sc.poster ?? null;
+        mat.map = sc.poster ?? this.blankScreen;
         mat.needsUpdate = true;
         sc.video.pause();
         sc.video.removeAttribute("src");
@@ -1607,6 +1611,7 @@ export class Landmarks {
     this.craftTex?.dispose();
     this.craftPbrTex?.dispose();
     this.windowTex?.dispose();
+    this.blankScreen.dispose();
     this.projBeamMats.forEach(m => m.dispose());
     this.instancedMat.dispose();
     for (const sc of this.screens) {

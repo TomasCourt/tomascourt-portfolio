@@ -140,12 +140,18 @@ export function scatter(quality: Quality, sMin: number, sMax: number): Grove {
   return wasmScatter(quality, sMin, sMax);
 }
 
-export function makeGrove(data: Grove, center: number) {
-  const group = new Group();
-  group.name = "vegetation";
-  group.userData.s = center;
-  group.userData.grove = data;
+interface ForestMaterials {
+  solid: MeshStandardMaterial;
+  moving: MeshStandardMaterial;
+  canopy: MeshStandardMaterial;
+  card: MeshStandardMaterial;
+  shade: MeshBasicMaterial;
+}
+let forest: ForestMaterials | undefined;
 
+/** One set for the whole river. Each stretch used to carry its own five copies. */
+export function forestMaterials(): ForestMaterials {
+  if (forest) return forest;
   const solid = createScanMaterial({ kind: "solid", roughness: 0.88, tintWeight: 0.24, normalScale: 0.85 });
   const moving = createScanMaterial({
     kind: "foliage",
@@ -177,6 +183,7 @@ export function makeGrove(data: Grove, center: number) {
     emissive: new Color(0x000000),
     emissiveIntensity: 0,
   });
+  card.customProgramCacheKey = () => "tree-card";
   card.onBeforeCompile = (shader) => {
     shader.uniforms.uWind = breeze;
     shader.vertexShader =
@@ -255,29 +262,35 @@ export function makeGrove(data: Grove, center: number) {
         );
   };
 
-  group.userData.treeMat = solid;
-  group.userData.canopyMat = canopy;
-  group.userData.cardMat = card;
+  const shade = new MeshBasicMaterial({
+    color: 0x18211b,
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.24,
+    depthWrite: false,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  return (forest = { solid, moving, canopy, card, shade });
+}
+
+/** Call with the scene: the next one needs materials bound to its own textures. */
+export function disposeForest() {
+  if (forest) for (const mat of Object.values(forest)) mat.dispose();
+  forest = undefined;
+}
+
+export function makeGrove(data: Grove, center: number) {
+  const group = new Group();
+  group.name = "vegetation";
+  group.userData.s = center;
+  const { solid, moving, card, shade } = forestMaterials();
 
   for (const { key, poses, colors } of data) {
     const small = ["shade", "grass", "rush", "shrub", "log"].includes(key);
     const mat =
-      key === "shade"
-        ? new MeshBasicMaterial({
-            color: 0x18211b,
-            vertexColors: true,
-            transparent: true,
-            opacity: 0.24,
-            depthWrite: false,
-            polygonOffset: true,
-            polygonOffsetFactor: -1,
-            polygonOffsetUnits: -1,
-          })
-        : key === "rocks" || key === "log"
-          ? solid
-          : isTree(key)
-            ? card
-            : moving;
+      key === "shade" ? shade : key === "rocks" || key === "log" ? solid : isTree(key) ? card : moving;
     const mesh = new InstancedMesh(shape(key), mat, poses.length / 16);
     mesh.instanceMatrix.array.set(poses);
     mesh.instanceColor = new InstancedBufferAttribute(colors, 3);
@@ -294,14 +307,9 @@ export function makeGrove(data: Grove, center: number) {
 
 export type ForestMaps = { leaves?: Texture; ground?: Texture; silhouettes?: Texture };
 
-function detailSurface(g: Group, m: InstancedMesh, near: InstancedMesh, maps: ForestMaps) {
+function detailSurface(m: InstancedMesh, near: InstancedMesh, maps: ForestMaps) {
   if (isTree(m.name) && maps.leaves && !near.children.length) {
-    const mat = (g.userData.canopyMat as MeshStandardMaterial) ?? (m.material as MeshStandardMaterial);
-    if (mat.map !== maps.leaves) {
-      mat.map = maps.leaves;
-      mat.needsUpdate = true;
-    }
-    const fans = new InstancedMesh(scanGeometry(`${m.name}_canopy`), mat, 0);
+    const fans = new InstancedMesh(scanGeometry(`${m.name}_canopy`), forestMaterials().canopy, 0);
     fans.name = "leaves";
     fans.castShadow = false;
     fans.receiveShadow = false;
@@ -330,7 +338,7 @@ function splitNear(g: Group, m: InstancedMesh, eye: Vector3, tier: number, maps:
     const dist2 = (poses[j + 12] - eye.x) ** 2 + (poses[j + 13] - eye.y) ** 2 + (poses[j + 14] - eye.z) ** 2;
     const close = dist2 < range * range;
     if (close && !near) {
-      const mat = isTree(m.name) ? (g.userData.treeMat as MeshStandardMaterial) : m.material;
+      const mat = isTree(m.name) ? forestMaterials().solid : m.material;
       near = new InstancedMesh(nearDetailGeometry(m.name as SpecimenKey), mat, total);
       near.instanceColor = new InstancedBufferAttribute(new Float32Array(colors.length), 3);
       near.userData.isDetail = true;
@@ -351,7 +359,7 @@ function splitNear(g: Group, m: InstancedMesh, eye: Vector3, tier: number, maps:
   m.count = midCount;
   m.instanceMatrix.needsUpdate = m.instanceColor!.needsUpdate = true;
   if (near) {
-    if (nearCount) detailSurface(g, m, near, maps);
+    if (nearCount) detailSurface(m, near, maps);
     near.count = nearCount;
     near.visible = nearCount > 0;
     near.castShadow = treeInst ? tier >= 1 : tier >= 2;
@@ -367,13 +375,11 @@ function splitNear(g: Group, m: InstancedMesh, eye: Vector3, tier: number, maps:
 }
 
 export function groveDetail(g: Group, s: number, tier: number, eye?: Vector3, maps: ForestMaps = {}) {
-  if (maps.silhouettes && g.userData.cardMat && g.userData.cardMat.map !== maps.silhouettes) {
-    g.userData.cardMat.map = maps.silhouettes;
-    g.userData.cardMat.needsUpdate = true;
-  }
-  if (maps.leaves && g.userData.canopyMat && g.userData.canopyMat.map !== maps.leaves) {
-    g.userData.canopyMat.map = maps.leaves;
-    g.userData.canopyMat.needsUpdate = true;
+  const { card, canopy } = forestMaterials();
+  for (const [mat, map] of [[card, maps.silhouettes], [canopy, maps.leaves]] as const) {
+    if (!map || mat.map === map) continue;
+    mat.map = map;
+    mat.needsUpdate = true;
   }
   const distance = Math.abs(s - g.userData.s);
   const last: Vector3 | undefined = g.userData.eye;

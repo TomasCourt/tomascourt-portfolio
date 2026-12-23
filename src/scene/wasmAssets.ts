@@ -1,5 +1,6 @@
 // C++20 WebAssembly asset & procedural world engine loader and bridge.
 import { BufferAttribute, BufferGeometry } from "three";
+import { asset } from "./assets";
 import type { Zone } from "./river";
 import { initScanPack, isScanPackReady } from "./scanPack";
 import type { Quality } from "./terrain";
@@ -78,14 +79,14 @@ async function initWasmOnly(): Promise<void> {
     const mod = await WebAssembly.instantiate(bytes, imports);
     instance = mod.instance;
   } else {
-    const res = await fetch("/wasm/river_assets.wasm");
+    const res = await fetch(asset("/wasm/river_assets.wasm"));
     if (!res.ok) throw new Error(`Failed to fetch river_assets.wasm: ${res.status}`);
     if (WebAssembly.instantiateStreaming) {
       try {
         const mod = await WebAssembly.instantiateStreaming(res, imports);
         instance = mod.instance;
       } catch {
-        const fallback = await fetch("/wasm/river_assets.wasm");
+        const fallback = await fetch(asset("/wasm/river_assets.wasm"));
         const bytes = await fallback.arrayBuffer();
         const mod = await WebAssembly.instantiate(bytes, imports);
         instance = mod.instance;
