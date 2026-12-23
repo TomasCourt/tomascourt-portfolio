@@ -48,6 +48,9 @@ const MAX_TURN = (252 * Math.PI) / 180;
 /** Below this the view counts as settled, in radians per second. */
 const SETTLED = (0.25 * Math.PI) / 180;
 
+/** How far the opening view turns away from the peak, in radians. */
+const ASIDE = 0.23;
+
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
 /** max(a, b) with a rounded corner `k` wide on each side. Exact outside it. */
 const softMax = (a: number, b: number, k: number) => {
@@ -161,7 +164,8 @@ export class CameraRig {
     let pitch = Math.asin(clamp(this.dir.y, -1, 1));
     if (heroW > 0) {
       const hd = this.peakDir.copy(this.heroTarget).sub(this.pos).normalize();
-      const yawH = Math.atan2(hd.x, hd.z);
+      // On a wide screen the name takes the left: turn so that the gap of light opens beside it.
+      const yawH = Math.atan2(hd.x, hd.z) + ASIDE * (1 - portrait);
       const pitchH = Math.asin(clamp(hd.y, -1, 1));
       let delta = wrap(yaw - yawH);
       if (delta < 0) delta += Math.PI * 2;

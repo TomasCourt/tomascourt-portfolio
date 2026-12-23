@@ -255,7 +255,7 @@ El antialias (2 muestras en el nivel 2, 4 en el 3) se paga aparte. Por software 
 
 **Fase 3.** Catorce modelos nuevos reemplazan los escaneos, las siluetas y las hojas. En 99 % de los casos hay cinco siluetas o más entre un árbol y sus nueve vecinos. La torre del faro es una sola pieza torneada con franjas rectas y su roquerío, una sola malla. Cada pieza de las construcciones sabe de qué material es.
 
-**Fase 4.** Cada capítulo tiene su luz (`KEYS` en `atmosphere.ts`). El agua usa ondas de un Ocean Modifier de Blender, la orilla tiene franja húmeda y espuma, y `Craft` y el terreno comparten la altura sobre el agua (`aBiome.w`).
+**Fase 4.** Cada capítulo tiene su luz (`KEYS` en `atmosphere.ts`). El agua usa ondas de un Ocean Modifier de Blender, la orilla tiene franja húmeda y espuma, y el terreno sabe su altura sobre el agua (`aBiome.w`). En pantallas anchas la portada gira 13° (`ASIDE` en `camera.ts`) para que la luz y las cascadas queden junto al nombre.
 
 **Fase 5.** Los teléfonos dibujan a 1,5 de densidad como máximo en el nivel medio, sin desenfoque en las tarjetas. El nivel inicial se elige midiendo. La escena abre con atlas a media resolución; en computador los completos entran después, en franjas de 256 KB por cuadro (`sharpen` en `assets.ts`). El roquerío del faro llega cuando el viaje ya empezó.
 
