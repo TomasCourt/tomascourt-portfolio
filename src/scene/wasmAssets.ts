@@ -2,8 +2,7 @@
 import { BufferAttribute, BufferGeometry } from "three";
 import { asset } from "./assets";
 import type { Zone } from "./river";
-import { initScanPack, isScanPackReady } from "./scanPack";
-import { initConifers } from "./conifers";
+import { initNature } from "./nature";
 import type { Quality } from "./terrain";
 
 export const SPECIMEN_KEYS = [
@@ -63,7 +62,7 @@ function makeImports() {
 }
 
 export function isWasmReady(): boolean {
-  return wasm !== null && isScanPackReady();
+  return wasm !== null && dressed;
 }
 
 async function initWasmOnly(): Promise<void> {
@@ -104,10 +103,12 @@ async function initWasmOnly(): Promise<void> {
   wasm = exports;
 }
 
+let dressed = false;
+
 export async function initWasmAssets(): Promise<void> {
   if (isWasmReady()) return;
   if (loading) return loading;
-  loading = Promise.all([initWasmOnly(), initScanPack(), initConifers()]).then(() => {});
+  loading = Promise.all([initWasmOnly(), initNature()]).then(() => { dressed = true; });
   return loading;
 }
 

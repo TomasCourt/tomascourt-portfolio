@@ -16,6 +16,7 @@ import {
   Float32BufferAttribute,
   Group,
   InstancedMesh,
+  LatheGeometry,
   Matrix4,
   Mesh,
   MeshBasicMaterial,
@@ -29,6 +30,7 @@ import {
   SphereGeometry,
   SRGBColorSpace,
   Texture,
+  Vector2,
   Vector3,
   VideoTexture,
 } from "three";
@@ -111,6 +113,11 @@ function screenCenterV(s: number, side: number) {
 }
 export function lighthouseV() {
   return halfWidth(S.lighthouse) + 30;
+}
+
+/** Where the lighthouse stands: x runs downstream, y up and z away from the river. */
+export function lighthouseFrame() {
+  return riverMatrix(S.lighthouse, lighthouseV(), waterLevel(S.lighthouse) + 19);
 }
 
 /** Ground edits must exist before the terrain is generated. */
@@ -259,6 +266,7 @@ export class Landmarks {
   private craftPbrTex?: Texture;
   private cliffTransforms: { m: Matrix4; c: Color }[] = [];
   private quayTransforms: Matrix4[] = [];
+  private headland = new Matrix4();
   private flecks: Points[] = [];
   private markers: Mesh[] = [];
   private lanterns: MeshStandardMaterial[] = [];
@@ -377,13 +385,17 @@ export class Landmarks {
 
   /** Boulders and crags placed by hand. They are drawn along with the ones that are scattered. */
   crags(): Planting {
-    const list = (key: "cliff" | "quay", items: { m: Matrix4; c: Color }[]) => ({
+    const list = (key: "cliff" | "quay" | "headland", items: { m: Matrix4; c: Color }[]) => ({
       key,
       poses: new Float32Array(items.flatMap(({ m }) => m.elements)),
       colors: new Float32Array(items.flatMap(({ c }) => c.toArray())),
     });
     const plain = new Color(0.78, 0.78, 0.78);
-    return [list("cliff", this.cliffTransforms), list("quay", this.quayTransforms.map((m) => ({ m, c: plain })))];
+    return [
+      list("cliff", this.cliffTransforms),
+      list("quay", this.quayTransforms.map((m) => ({ m, c: plain }))),
+      list("headland", [{ m: this.headland, c: new Color(1, 1, 1) }]),
+    ];
   }
 
   // -------------------------------------------------------------------------
@@ -1199,97 +1211,47 @@ export class Landmarks {
   }
 
   private lighthouse() {
-    const s = S.lighthouse;
-    const v = lighthouseV();
-    const ground = waterLevel(s) + 19;
-    const M = riverMatrix(s, v, ground);
+    const M = lighthouseFrame();
     const solid: BufferGeometry[] = [];
-    const tower = new CylinderGeometry(1.6, 2.3, 15, 14, 10).toNonIndexed();
-    tower.translate(0, 7.5, 0);
-    const pos = tower.attributes.position;
-    const cols = new Float32Array(pos.count * 3);
-    const red = new Color("#98342b");
-    const white = new Color("#e4ddd2");
-    for (let k = 0; k < pos.count; k += 3) {
-      const y = (pos.getY(k) + pos.getY(k + 1) + pos.getY(k + 2)) / 3;
-      const c = Math.floor(y / 2.5) % 2 === 0 ? white : red;
-      for (let j = 0; j < 3; j++) cols.set([c.r, c.g, c.b], (k + j) * 3);
-    }
-    tower.setAttribute("color", new (pos.constructor as any)(cols, 3));
-    tower.deleteAttribute("uv");
-    solid.push(tower.applyMatrix4(M));
     const L = new Matrix4();
-    const at = (g: BufferGeometry, hex: string, y: number) => {
-      L.makeTranslation(0, y, 0);
+    const at = (g: BufferGeometry, hex: string, y: number, x = 0, z = 0, turn = 0) => {
+      L.makeRotationY(turn).setPosition(x, y, z);
       solid.push(paint(g, hex).applyMatrix4(L.clone().premultiply(M)));
     };
-    at(new CylinderGeometry(2.5, 2.5, 0.4, 14), "#2d2b2b", 15.2);
-    for (let k = 0; k < 10; k++) {
-      const a = (k / 10) * Math.PI * 2;
-      L.makeTranslation(Math.cos(a) * 2.35, 15.85, Math.sin(a) * 2.35);
-      solid.push(paint(new CylinderGeometry(0.05, 0.05, 0.95, 5), "#2d2b2b").applyMatrix4(L.clone().premultiply(M)));
+    // One ring per stripe, so that the edges between colours are straight.
+    const HEIGHT = 15, BANDS = 5, waist = (t: number) => 1.55 + 0.80 * (1 - t) ** 1.6;
+    for (let k = 0; k < BANDS; k++) {
+      const ring = Array.from({ length: 3 }, (_, i) => {
+        const t = (k + i / 2) / BANDS;
+        return new Vector2(waist(t), t * HEIGHT);
+      });
+      at(new LatheGeometry(ring, 24), k % 2 ? "#a5382c" : "#ece5d8", 0);
     }
-    at(new CylinderGeometry(1.75, 1.75, 0.3, 12), "#2d2b2b", 17.6);
-    at(new ConeGeometry(1.8, 1.6, 12), "#752a23", 18.6);
-    // Unified, deeply embedded coastal granite/basalt crag clusters wrapping headland all the way below waterLevel - 1.5
-    const Wcoast = waterLevel(s);
-    const cliffRng = rng(881);
-    const slopeQ = new Quaternion();
-    const tiltQ = new Quaternion();
-    const slopeNorm = new Vector3();
-    const placeCrag = (cs: number, cv: number, sz: number, embedFrac: number, shadeHex: string, forceSubmerge = false) => {
-      const h0 = heightAt(cs, cv);
-      const f = frameAt(cs);
-      const dhds = (heightAt(cs + 1.5, cv) - heightAt(cs - 1.5, cv)) / 3.0;
-      const dhdv = (heightAt(cs, cv + 1.5) - heightAt(cs, cv - 1.5)) / 3.0;
-      slopeNorm.set(-f.tx * dhds - f.rx * dhdv, 1.0, -f.tz * dhds - f.rz * dhdv).normalize();
-      const hugNorm = new Vector3(0, 1, 0).lerp(slopeNorm, 0.72).normalize();
-      slopeQ.setFromUnitVectors(UP, hugNorm);
-      tiltQ.setFromEuler(new Euler((cliffRng() - 0.5) * 0.42, cliffRng() * Math.PI * 2, (cliffRng() - 0.5) * 0.42));
-      slopeQ.multiply(tiltQ);
-      const sx = sz * (1.28 + cliffRng() * 0.30);
-      const sy = sz * (forceSubmerge ? (1.18 + cliffRng() * 0.34) : (0.96 + cliffRng() * 0.34));
-      const szz = sz * (1.22 + cliffRng() * 0.30);
-      const baseY = forceSubmerge ? Math.min(h0 - sy * 0.25, Wcoast + sy * 0.28) : (h0 - sy * embedFrac);
-      const cr = worldPoint(cs, cv, baseY);
-      const cm2 = new Matrix4().compose(cr, slopeQ, new Vector3(sx, sy, szz));
-      this.cliffTransforms.push({ m: cm2, c: new Color(shadeHex) });
-    };
-    const wetPalette = ["#353a42", "#3b4049", "#424852", "#2f343b"];
-    const granitePalette = ["#444952", "#4c515a", "#555a63", "#3e434b", "#5c616a"];
-    // Continuous submerged/shoreline basalt skirt (dv: -38..-16 down to y = waterLevel - 1.5) eliminating exposed grey wedge
-    const skirtBands: [number, number, number, number][] = [
-      [-42, -16, 4.8, 2], [-38, -22, 5.2, 2], [-34, -29, 5.4, 2], [-28, -34, 5.6, 2],
-      [-20, -37, 5.8, 3], [-12, -38, 5.8, 3], [-4, -37, 5.6, 3], [5, -36, 5.4, 2],
-      [13, -34, 5.0, 2], [20, -30, 4.6, 2],
-      // Secondary face wall plugging mid-wedge right beneath upper crag overhang
-      [-26, -24, 5.2, 2], [-18, -25, 5.4, 2], [-10, -25, 5.5, 2], [-2, -25, 5.4, 2], [6, -24, 5.0, 2],
-    ];
-    skirtBands.forEach(([ds, dv, baseSz, count], bi) => {
-      for (let c = 0; c < count; c++) {
-        const cs = s + ds + (c - (count - 1) * 0.5) * 4.2 + (cliffRng() - 0.5) * 2.2;
-        const cv = v + dv + (cliffRng() - 0.5) * 3.8;
-        const sz = baseSz * (0.86 + cliffRng() * 0.30);
-        placeCrag(cs, cv, sz, 0.44, wetPalette[(bi + c) % wetPalette.length], dv <= -30);
-      }
-    });
-    // Mid-to-upper headland cliff wall & rim
-    const cliffBands: [number, number, number, number, number][] = [
-      [-32, -26, 3.8, 0.52, 2], [-25, -24, 4.3, 0.55, 3], [-18, -22, 4.5, 0.56, 3], [-10, -21, 4.6, 0.56, 3],
-      [-2, -21, 4.7, 0.56, 3], [6, -21, 4.6, 0.56, 3], [14, -22, 4.4, 0.55, 3], [22, -24, 3.9, 0.53, 2],
-      [-28, -14, 4.0, 0.58, 2], [-19, -12, 4.4, 0.60, 3], [-10, -10, 4.6, 0.62, 3], [0, -10, 4.5, 0.62, 3],
-      [10, -11, 4.3, 0.60, 3], [20, -14, 3.9, 0.57, 2],
-      [-16, -2, 3.6, 0.64, 2], [-6, 0, 3.7, 0.66, 2], [4, -1, 3.6, 0.64, 2], [14, -3, 3.4, 0.62, 2],
-    ];
-    cliffBands.forEach(([ds, dv, baseSz, embed, count], bi) => {
-      for (let c = 0; c < count; c++) {
-        const cs = s + ds + (c - (count - 1) * 0.5) * 3.8 + (cliffRng() - 0.5) * 2.2;
-        const cv = v + dv + (cliffRng() - 0.5) * 4.4;
-        const sz = baseSz * (0.82 + cliffRng() * 0.36);
-        const shade = granitePalette[(bi + c) % granitePalette.length];
-        placeCrag(cs, cv, sz, embed, shade, false);
-      }
-    });
+    at(new CylinderGeometry(2.62, 2.80, 0.7, 24), "#8b857b", 0.05);
+    // Door and a window per landing, on the side the reader arrives from
+    at(new BoxGeometry(0.95, 1.9, 0.30), "#4b2f22", 1.25, -1.55, -1.75, Math.PI * 0.23);
+    for (const [y, turn] of [[5.0, 0.23], [8.4, 0.23], [11.8, 0.23]]) {
+      const r = waist(y / HEIGHT) - 0.06, a = Math.PI * (1 + turn);
+      at(new BoxGeometry(0.50, 0.92, 0.22), "#2f2a2a", y, Math.sin(a) * r, Math.cos(a) * r, a);
+    }
+    at(new CylinderGeometry(2.55, 1.9, 0.55, 24), "#d8d0c2", 15.0);
+    at(new CylinderGeometry(2.62, 2.62, 0.16, 24), "#2d2b2b", 15.34);
+    at(new TorusGeometry(2.46, 0.045, 5, 28).rotateX(Math.PI / 2), "#2d2b2b", 16.35);
+    at(new TorusGeometry(2.46, 0.03, 4, 28).rotateX(Math.PI / 2), "#2d2b2b", 15.9);
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      at(new CylinderGeometry(0.04, 0.04, 0.95, 5), "#2d2b2b", 15.88, Math.cos(a) * 2.46, Math.sin(a) * 2.46);
+    }
+    for (let k = 0; k < 8; k++) {
+      const a = (k / 8) * Math.PI * 2;
+      at(new CylinderGeometry(0.05, 0.05, 2.1, 4), "#2d2b2b", 16.5, Math.cos(a) * 1.30, Math.sin(a) * 1.30);
+    }
+    at(new CylinderGeometry(1.62, 1.62, 0.22, 24), "#2d2b2b", 17.6);
+    at(new SphereGeometry(1.52, 20, 7, 0, Math.PI * 2, 0, Math.PI / 2).scale(1, 0.82, 1), "#8d3026", 17.7);
+    at(new SphereGeometry(0.20, 8, 6), "#2d2b2b", 19.05);
+    at(new CylinderGeometry(0.03, 0.03, 0.9, 4), "#2d2b2b", 19.5);
+    // The rock it stands on is one mesh, modelled over this very ground (see scripts/headland.mjs).
+    this.headland = M.clone();
     // Detailed Blender keeper's cottage
     L.makeRotationY(0.18).setPosition(5.8, -0.2, 2.8);
     const cm = L.clone().premultiply(M);

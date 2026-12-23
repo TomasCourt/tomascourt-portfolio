@@ -33,15 +33,19 @@ const TEXELS = 4;
 
 export const FLORA_KEYS = [
   "pines", "araucaria", "leafy", "poplar", "peumo",
-  "rocks", "shrub", "log", "grass", "rush", "shade", "cliff", "quay", "pines_b", "araucaria_b",
+  "rocks", "shrub", "log", "grass", "rush", "shade", "cliff", "quay",
+  // Other shapes of the ones above
+  "pines_b", "araucaria_b", "leafy_b", "poplar_b", "peumo_b", "rocks_b", "rocks_c", "chagual", "cliff_b", "headland",
 ] as const;
 export type FloraKey = (typeof FLORA_KEYS)[number];
 export type Planting = { key: FloraKey; poses: Float32Array; colors: Float32Array }[];
 
 /** Height of each mesh at scale 1. It decides how many pixels a piece takes. */
 const HEIGHT: Record<FloraKey, number> = {
-  pines: 11.8, pines_b: 11.8, araucaria: 12.6, araucaria_b: 12.6, leafy: 10.1, poplar: 13.7, peumo: 8.9,
-  rocks: 1.55, shrub: 1.74, log: 1.1, grass: 0.96, rush: 1.62, shade: 1.5, cliff: 2.6, quay: 1.25,
+  pines: 11.8, pines_b: 11.8, araucaria: 12.6, araucaria_b: 12.6, leafy: 10.1, leafy_b: 10.1,
+  poplar: 13.7, poplar_b: 13.7, peumo: 8.9, peumo_b: 8.9,
+  rocks: 1.55, rocks_b: 1.35, rocks_c: 1.35, shrub: 1.6, chagual: 1.5, log: 1.1, grass: 1, rush: 1.6,
+  shade: 1.5, cliff: 2.6, cliff_b: 2.6, quay: 1.25, headland: 26,
 };
 /** Taller than this is a tree, and there can be thousands of one in view. */
 const TREE = 8;
@@ -133,12 +137,15 @@ export function planted(shader: WebGLProgramParametersWithUniforms) {
 }
 
 type Part = { geometry: BufferGeometry; material: Material };
-/** The parts to draw while a piece is taller than `above` pixels. First match wins. */
-export type Step = { above: number; parts: Part[] };
+/**
+ * The parts to draw while a piece is taller than `above` pixels. First match wins. With `as`, it
+ * goes with the pieces of that species: from far away two shapes of one tree are the same.
+ */
+export type Step = { above: number; parts: Part[]; as?: FloraKey };
 export interface Species {
   steps: Step[];
   /** Drawn in the shadow pass from this quality level up. */
-  cast?: { geometry: BufferGeometry; material: Material; from: number };
+  cast?: { geometry: BufferGeometry; material: Material; from: number; as?: FloraKey };
   mirrored?: boolean;
   shaded?: boolean;
 }
@@ -222,7 +229,8 @@ export class Flora {
     const materials: Material[] = [];
     FLORA_KEYS.forEach((key, k) => {
       const { steps, cast, mirrored, shaded } = species[key];
-      this.lists[k] = steps.map(({ parts }, n) => {
+      this.lists[k] = steps.map(({ parts, as }, n) => {
+        if (as) return this.lists[FLORA_KEYS.indexOf(as)][n];
         const list = new List(HEIGHT[key] > TREE || n === steps.length - 1 ? 3072 : 1024);
         for (const part of parts) {
           const mesh = list.add(part);
@@ -238,6 +246,10 @@ export class Flora {
         return list;
       });
       if (!cast || !shadows) return;
+      if (cast.as) {
+        this.casts[k] = this.casts[FLORA_KEYS.indexOf(cast.as)];
+        return;
+      }
       const list = new List(512);
       const mesh = list.add(cast);
       mesh.name = `${key}:cast`;

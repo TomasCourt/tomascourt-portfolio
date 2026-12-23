@@ -17,7 +17,7 @@ import {
   DoubleSide, FrontSide, InstancedMesh, PCFShadowMap, Group, Mesh, MeshBasicMaterial, Object3D, PlaneGeometry, Texture, Material, VideoTexture,
   WebGLRenderTarget, HalfFloatType, BufferGeometry, BufferAttribute,
 } from "three";
-import { atlasesReady, loadAtlas } from "./assets";
+import { atlasesReady } from "./assets";
 import { createAtmosphere, sampleAtmosphere } from "./atmosphere";
 import { CameraRig } from "./camera";
 import { Flora, plant, type Batch } from "./flora";
@@ -30,12 +30,11 @@ import { bakeNoise } from "./noise";
 import { Particles } from "./particles";
 import { Post } from "./post";
 import { Governor, GpuTimer, rememberedTier, rememberTier } from "./quality";
-import { disposeSharedScanTextures, ensureScanTextures } from "./scanPack";
 import { createSky, updateSky } from "./sky";
 import { textureTerrain, terrainDetail, terrainJobs, terrainMesh, createTerrainMaterial, type Quality } from "./terrain";
 import { S_MIN, terrainZones, frameAt, waterLevel } from "./river";
 import { fontsReady } from "./textures";
-import { buildVegetation, breeze, disposeForest, forestSpecies } from "./vegetation";
+import { buildVegetation, breeze, deal, disposeForest, forestSpecies } from "./vegetation";
 import { initWasmAssets } from "./wasmAssets";
 import { waterRange, buildRiver, buildSea, createWaterMaterial, updateWaterMaterial, WaterLights } from "./water";
 
@@ -105,14 +104,12 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const invalidate = () => { invalid = true; };
   const terrainMaterial = createTerrainMaterial();
   const { ground: soil, pbr: soilPbr } = textureTerrain(terrainMaterial, invalidate);
-  ensureScanTextures(invalidate);
-  const silhouettes = loadAtlas("/media/river-silhouettes.webp", SRGBColorSpace, 4, invalidate);
   await initWasmAssets();
   registerZones(data);
   const ground = new Group();
   scene.add(ground);
   // Materials get their maps from the start. Adding one later means another shader.
-  const flora = new Flora(forestSpecies(silhouettes), mobile ? 7680 : 23040, !mobile);
+  const flora = new Flora(forestSpecies(soil, soilPbr), mobile ? 7680 : 23040, !mobile);
   scene.add(flora.group);
   const queue: { s: number; add: () => void }[] = terrainJobs(quality).map(({ s, build }) => ({
     s, add: () => addGround(terrainMesh(terrainMaterial, build(), s)),
@@ -207,7 +204,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const lights = new WaterLights();
   const landmarks = new Landmarks(data, glow, lights, quality, invalidate);
   scene.add(landmarks.group);
-  flora.add(plant(landmarks.crags()));
+  flora.add(plant(deal(landmarks.crags())));
   landmarks.group.traverse(o => {
     if (o instanceof Mesh && !o.material.transparent && !(o instanceof InstancedMesh)) {
       o.layers.enable(1);
@@ -734,8 +731,6 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       dropNoise();
       ibl.dispose();
       disposeForest();
-      disposeSharedScanTextures();
-      silhouettes?.dispose();
       soil?.dispose();
       soilPbr?.dispose();
       reflection.dispose();

@@ -93,7 +93,7 @@ try {
   assert.equal(seen.p90, 400, "long freezes must be measured");
   const { milestones, experience, visibleProjects, pitches } = await get("site");
   const { terrainJobs, terrainMesh, terrainDetail, gridIndex, createTerrainMaterial } = await get("terrain");
-  const { buildVegetation, scatter, forestSpecies, disposeForest } = await get("vegetation");
+  const { buildVegetation, deal, scatter, forestSpecies, disposeForest } = await get("vegetation");
   const { Flora, plant, FLORA_KEYS } = await get("flora");
   const { S } = await get("layout");
   const { S_MIN, heightAt, terrainZones } = await get("river");
@@ -221,7 +221,7 @@ try {
     }
     // Planting: nothing lost or repeated on the way to the texture.
     const planted = groves.map(band => scatter(quality, ...band));
-    const batches = [...planted.map(plant), plant(landmarks.crags())];
+    const batches = [...planted.map(plant), plant(deal(landmarks.crags()))];
     planted.forEach((planting, g) => {
       const { texels, cells } = batches[g];
       const count = planting.reduce((sum, { poses }) => sum + poses.length / 16, 0);
