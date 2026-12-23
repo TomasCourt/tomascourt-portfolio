@@ -2,7 +2,6 @@
 #include "world_math.hpp"
 
 namespace river {
-const MeshDesc& build_specimen(int species_id, bool detail);
 const MeshDesc& build_prop(int prop_id, uint32_t seed, float ground_slope, bool indexed);
 }  // namespace river
 
@@ -30,10 +29,6 @@ RIVER_API(const river::MeshDesc*, wasm_build_terrain_chunk)(int quality_high, in
 
 RIVER_API(const river::ScatterDesc*, wasm_scatter)(int quality_high, double s_min, double s_max) {
   return &river::build_scatter(quality_high != 0, s_min, s_max);
-}
-
-RIVER_API(const river::MeshDesc*, wasm_build_specimen)(int species_id, int detailed) {
-  return &river::build_specimen(species_id, detailed != 0);
 }
 
 RIVER_API(const river::MeshDesc*, wasm_build_prop)(int prop_id, uint32_t seed, float ground_slope, int indexed) {

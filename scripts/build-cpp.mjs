@@ -7,7 +7,6 @@ const root = resolve(".");
 const sources = [
   "cpp/src/mesh_builder.cpp",
   "cpp/src/world_math.cpp",
-  "cpp/src/botany.cpp",
   "cpp/src/landmarks.cpp",
   "cpp/src/wasm_api.cpp",
 ];

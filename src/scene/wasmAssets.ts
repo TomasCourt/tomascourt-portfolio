@@ -5,12 +5,12 @@ import type { Zone } from "./river";
 import { initNature } from "./nature";
 import type { Quality } from "./terrain";
 
-export const SPECIMEN_KEYS = [
+export const SPECIES = [
   "pines", "araucaria", "leafy", "poplar", "peumo",
   "rocks", "shrub", "log", "grass", "rush",
 ] as const;
-export type SpecimenKey = (typeof SPECIMEN_KEYS)[number];
-export type ScatterKey = SpecimenKey | "shade";
+export type SpeciesKey = (typeof SPECIES)[number];
+export type ScatterKey = SpeciesKey | "shade";
 
 export const PROP_KEYS = [
   "house_valley", "house_cabin", "house_cottage",
@@ -33,14 +33,12 @@ interface WasmExports {
   wasm_height_at: (s: number, v: number) => number;
   wasm_build_terrain_chunk: (qualityHigh: number, r0: number, r1: number) => number;
   wasm_scatter: (qualityHigh: number, sMin: number, sMax: number) => number;
-  wasm_build_specimen: (speciesId: number, detailed: number) => number;
   wasm_build_prop: (propId: number, seed: number, slope: number, indexed: number) => number;
 }
 
 let wasm: WasmExports | null = null;
 let loading: Promise<void> | null = null;
 
-const specimenCache = new Map<string, { geom: BufferGeometry; sprays?: number[][] }>();
 const propCache = new Map<string, { geom: BufferGeometry; windows: PropWindow[] }>();
 
 function makeImports() {
@@ -172,7 +170,7 @@ export function wasmScatter(quality: Quality, sMin: number, sMax: number): { key
     const count = meta[b * 4 + 1];
     const matsPtr = meta[b * 4 + 2];
     const colsPtr = meta[b * 4 + 3];
-    const key: ScatterKey = speciesId === 10 ? "shade" : SPECIMEN_KEYS[speciesId];
+    const key: ScatterKey = speciesId === 10 ? "shade" : SPECIES[speciesId];
     result.push({
       key,
       poses: new Float32Array(buf, matsPtr, count * 16).slice(),
@@ -180,47 +178,6 @@ export function wasmScatter(quality: Quality, sMin: number, sMax: number): { key
     });
   }
   return result;
-}
-
-function ensureSpecimen(key: SpecimenKey, detailed: boolean) {
-  const cacheKey = `${key}:${detailed ? 1 : 0}`;
-  const hit = specimenCache.get(cacheKey);
-  if (hit) return hit;
-
-  const id = SPECIMEN_KEYS.indexOf(key);
-  if (id < 0) throw new Error(`Unknown specimen key: ${key}`);
-  const ptr = assertWasm().wasm_build_specimen(id, detailed ? 1 : 0);
-  const { pos, norm, col, idx, auxPtr, auxCount, buf } = readMeshDesc(ptr);
-
-  const geom = new BufferGeometry();
-  geom.setAttribute("position", new BufferAttribute(pos, 3));
-  geom.setAttribute("normal", new BufferAttribute(norm, 3));
-  geom.setAttribute("color", new BufferAttribute(col, 3));
-  if (idx) geom.setIndex(new BufferAttribute(idx.length <= 65535 && pos.length / 3 <= 65535 ? new Uint16Array(idx) : idx, 1));
-
-  let sprays: number[][] | undefined;
-  if (detailed && auxPtr && auxCount > 0) {
-    const raw = new Float32Array(buf, auxPtr, auxCount * 7);
-    sprays = [];
-    for (let i = 0; i < auxCount; i++) {
-      const o = i * 7;
-      sprays.push([raw[o], raw[o + 1], raw[o + 2], raw[o + 3], raw[o + 4], raw[o + 5], raw[o + 6]]);
-    }
-  }
-  const entry = { geom, sprays };
-  specimenCache.set(cacheKey, entry);
-  return entry;
-}
-
-export function wasmSpecimenGeometry(key: SpecimenKey, detailed = false): BufferGeometry {
-  return ensureSpecimen(key, detailed).geom.clone();
-}
-
-export function wasmSprays(key: string): number[][] | undefined {
-  if (!SPECIMEN_KEYS.includes(key as SpecimenKey)) return undefined;
-  const spec = key as SpecimenKey;
-  if (!["pines", "araucaria", "leafy", "poplar", "peumo", "shrub"].includes(spec)) return undefined;
-  return ensureSpecimen(spec, true).sprays;
 }
 
 export function wasmProp(
@@ -239,12 +196,19 @@ export function wasmProp(
   }
 
   const ptr = assertWasm().wasm_build_prop(id, seed >>> 0, slope, indexed ? 1 : 0);
-  const { pos, norm, col, idx, auxPtr, auxCount, buf } = readMeshDesc(ptr);
+  const { pos, norm, col, idx, vertCount, auxPtr, auxCount, buf } = readMeshDesc(ptr);
+  // The fourth channel says what each face is made of; the shader of the props reads it.
+  const crafts = new Float32Array(buf, new Uint32Array(buf, ptr, 9)[8], vertCount);
+  const color = new Float32Array(vertCount * 4);
+  for (let i = 0; i < vertCount; i++) {
+    color.set(col.subarray(i * 3, i * 3 + 3), i * 4);
+    color[i * 4 + 3] = crafts[i] / 8;
+  }
 
   const geom = new BufferGeometry();
   geom.setAttribute("position", new BufferAttribute(pos, 3));
   geom.setAttribute("normal", new BufferAttribute(norm, 3));
-  geom.setAttribute("color", new BufferAttribute(col, 3));
+  geom.setAttribute("color", new BufferAttribute(color, 4));
   if (idx) geom.setIndex(new BufferAttribute(pos.length / 3 <= 65535 ? new Uint16Array(idx) : idx, 1));
 
   const windows: PropWindow[] = [];

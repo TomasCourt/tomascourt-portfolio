@@ -136,10 +136,14 @@ struct Mat4 {
   }
 };
 
+/// What a surface is made of. The shader picks its texture from it.
+enum Craft : int { kTimber = 0, kPlaster = 1, kStone = 2, kRoof = 3, kBare = 4 };
+
 struct ColorRGB {
   float r = 1.0f;
   float g = 1.0f;
   float b = 1.0f;
+  float craft = kBare;
 };
 
 struct Zone {
@@ -159,6 +163,7 @@ struct MeshDesc {
   uint32_t idx_count;
   const float* aux_floats;
   uint32_t aux_count;
+  const float* crafts;  // one Craft per vertex, only for props
 };
 
 struct ScatterBucketDesc {

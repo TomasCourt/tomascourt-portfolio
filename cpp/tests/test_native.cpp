@@ -7,7 +7,6 @@
 #include "mesh_builder.hpp"
 
 namespace river {
-const MeshDesc& build_specimen(int species_id, bool detail);
 const MeshDesc& build_prop(int prop_id, uint32_t seed, float ground_slope, bool indexed);
 }
 
@@ -65,20 +64,9 @@ int main() {
     }
   }
 
-  // 2. All 10 specimens (mid & near)
-  for (int id = 0; id < 10; ++id) {
-    const MeshDesc& low = build_specimen(id, false);
-    check_mesh("specimen_low", low, true);
-    const MeshDesc& high = build_specimen(id, true);
-    check_mesh("specimen_high", high, true);
-    if (id < 5 || id == 6) {
-      assert(high.aux_count > 0 && high.aux_floats != nullptr);
-      for (uint32_t k = 0; k < high.aux_count * 7; ++k) {
-        assert(std::isfinite(high.aux_floats[k]));
-      }
-    }
-  }
-  std::printf("10 botanical/geological specimens (mid & near) verified\n");
+  // 2. What each colour is made of
+  assert(MeshBuilder::craft_of(0x6e6a66u) == kStone && MeshBuilder::craft_of(0xe4dccdu) == kPlaster);
+  assert(MeshBuilder::craft_of(0x5a3e29u) == kTimber && MeshBuilder::craft_of(0x333a42u) == kBare);
 
   // 3. All 24 props (non-indexed for mergeGeometries & indexed for standalone)
   for (int id = 0; id < 24; ++id) {

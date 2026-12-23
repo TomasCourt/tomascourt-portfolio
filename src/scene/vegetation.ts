@@ -8,17 +8,28 @@ import { terrainZones } from "./river";
 import type { Quality } from "./terrain";
 import { syncZonesToWasm, wasmScatter } from "./wasmAssets";
 
-export function paint(geo: BufferGeometry, hex: string) {
+/** What a surface is made of, in the order the shader of the props knows them. */
+const CRAFTS = ["wood", "plaster", "stone", "roof", "plain"] as const;
+export type Craft = (typeof CRAFTS)[number];
+
+/** The same rule as craft_of in cpp/src/mesh_builder.cpp. */
+function craftOf(hex: string): Craft {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  const high = Math.max(r, g, b), chroma = (high - Math.min(r, g, b)) / Math.max(high, 0.05);
+  if (g > r + 0.02 || b > r + 0.02 || chroma > 0.74) return "plain";
+  if (high < 0.22 && r - b < 0.07) return "plain";
+  if (chroma < 0.2) return high > 0.74 ? "plaster" : "stone";
+  return high > 0.8 && chroma < 0.34 ? "plaster" : "wood";
+}
+
+/** One colour and one material for a whole piece. */
+export function paint(geo: BufferGeometry, hex: string, craft = craftOf(hex)) {
   const g = geo.index ? geo.toNonIndexed() : geo;
   const c = new Color(hex);
   const n = g.attributes.position.count;
-  const arr = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) {
-    arr[i * 3] = c.r;
-    arr[i * 3 + 1] = c.g;
-    arr[i * 3 + 2] = c.b;
-  }
-  g.setAttribute("color", new BufferAttribute(arr, 3));
+  const arr = new Float32Array(n * 4);
+  for (let i = 0; i < n; i++) arr.set([c.r, c.g, c.b, CRAFTS.indexOf(craft) / 8], i * 4);
+  g.setAttribute("color", new BufferAttribute(arr, 4));
   if (g.attributes.uv) g.deleteAttribute("uv");
   if (!g.attributes.normal) g.computeVertexNormals();
   return g;

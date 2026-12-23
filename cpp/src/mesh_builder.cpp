@@ -105,8 +105,6 @@ void MeshBuilder::clear() {
   idx_norm_.clear();
   idx_col_.clear();
   windows.clear();
-  sprigs.clear();
-  record_sprigs_ = false;
 }
 
 ColorRGB MeshBuilder::hex_tint(uint32_t rgb_hex, float shade) {
@@ -117,7 +115,21 @@ ColorRGB MeshBuilder::hex_tint(uint32_t rgb_hex, float shade) {
       std::min(1.6f, srgb_to_linear(r) * shade),
       std::min(1.6f, srgb_to_linear(g) * shade),
       std::min(1.6f, srgb_to_linear(b) * shade),
+      static_cast<float>(craft_of(rgb_hex)),
   };
+}
+
+Craft MeshBuilder::craft_of(uint32_t rgb_hex) {
+  float r = static_cast<float>((rgb_hex >> 16) & 0xffu) / 255.0f;
+  float g = static_cast<float>((rgb_hex >> 8) & 0xffu) / 255.0f;
+  float b = static_cast<float>(rgb_hex & 0xffu) / 255.0f;
+  float high = std::max({r, g, b}), low = std::min({r, g, b});
+  float chroma = (high - low) / std::max(high, 0.05f);
+  // Paint and cloth: greens, blues, and reds or yellows too strong for timber
+  if (g > r + 0.02f || b > r + 0.02f || chroma > 0.74f) return kBare;
+  if (high < 0.22f && r - b < 0.07f) return kBare;  // iron and slate
+  if (chroma < 0.20f) return high > 0.74f ? kPlaster : kStone;
+  return high > 0.80f && chroma < 0.34f ? kPlaster : kTimber;
 }
 
 uint32_t MeshBuilder::add_point(const Vec3& three_pos, const ColorRGB& c, float shade) {
@@ -126,6 +138,7 @@ uint32_t MeshBuilder::add_point(const Vec3& three_pos, const ColorRGB& c, float 
       std::clamp(c.r * shade, 0.0f, 1.6f),
       std::clamp(c.g * shade, 0.0f, 1.6f),
       std::clamp(c.b * shade, 0.0f, 1.6f),
+      roofing_ ? static_cast<float>(kRoof) : c.craft,
   });
   return static_cast<uint32_t>(raw_pos_.size() - 1);
 }
@@ -318,11 +331,13 @@ void MeshBuilder::add_gable_roof(
 
   float drop = std::tan(slope_ang) * overhang_y;
   float mid_z = cz + (height - drop) * 0.5f + 0.05f;
+  roofing_ = true;
   for (int sy : {-1, 1}) {
     add_box(cx, cy + sy * oy * 0.5f, mid_z,
             ox * 2.0f, slope_len + 0.14f, thick,
             roof_hex, {-sy * slope_ang, 0.0f, 0.0f}, 1.12f, 0.68f);
   }
+  roofing_ = false;
   add_box(cx, cy, cz + height + 0.06f, ox * 2.0f + 0.10f, 0.20f, 0.20f, ridge_hex);
   for (float px : {-lx + 0.15f, 0.0f, lx - 0.15f}) {
     add_box(cx + px, cy, cz + 0.02f, 0.12f, oy * 1.94f, 0.12f, ridge_hex);
@@ -383,42 +398,6 @@ void MeshBuilder::add_door(
   add_box(bx, by + sy * 0.34f, bz - 0.05f, w + 0.48f, 0.58f, 0.14f, 0x8b847au);
 }
 
-void MeshBuilder::add_plume(
-    const Vec3& p_b, float angle, float w, float d, float h,
-    uint32_t rgb_hex, float light, int n, float tilt, float rag,
-    uint32_t& rng_state) {
-  Vec3 u{std::cos(angle), std::sin(angle), 0.0f};
-  Vec3 v{std::cos(angle + TAU_F * 0.25f), std::sin(angle + TAU_F * 0.25f), 0.0f};
-  if (record_sprigs_ && w > 0.25f) {
-    Vec3 tp = b2t(p_b.x, p_b.y, p_b.z);
-    sprigs.push_back(tp.x);
-    sprigs.push_back(tp.y);
-    sprigs.push_back(tp.z);
-    sprigs.push_back(angle);
-    sprigs.push_back(w);
-    sprigs.push_back(d);
-    sprigs.push_back(h);
-  }
-  ColorRGB col = hex_tint(rgb_hex, light);
-  Vec3 top_p = p_b + Vec3{0, 0, h} + u * (w * 0.12f);
-  Vec3 bot_p = p_b - Vec3{0, 0, h * 0.72f} - u * (w * 0.18f);
-  uint32_t top = add_point_b(top_p.x, top_p.y, top_p.z, col, 1.26f);
-  uint32_t base = add_point_b(bot_p.x, bot_p.y, bot_p.z, col, 0.44f);
-  uint32_t ring0 = static_cast<uint32_t>(raw_pos_.size());
-  for (int k = 0; k < n; ++k) {
-    float a = TAU_F * (static_cast<float>(k) + rand_u(rng_state, -0.11f, 0.11f)) / static_cast<float>(n);
-    float x = std::cos(a) * rand_u(rng_state, 0.81f, 1.14f);
-    float y = std::sin(a) * rand_u(rng_state, 0.83f, 1.19f);
-    Vec3 q = p_b + u * (w * x) + v * (d * y) + Vec3{0, 0, x * tilt + h * rand_u(rng_state, -rag, rag)};
-    add_point_b(q.x, q.y, q.z, col, rand_u(rng_state, 0.69f, 1.08f));
-  }
-  for (int k = 0; k < n; ++k) {
-    int prev = (k - 1 + n) % n;
-    add_tri(top, ring0 + prev, ring0 + k);
-    add_tri(base, ring0 + k, ring0 + prev);
-  }
-}
-
 const MeshDesc& MeshBuilder::finalize(
     bool indexed,
     float crease_deg,
@@ -432,6 +411,7 @@ const MeshDesc& MeshBuilder::finalize(
   out_pos_.resize(corner_count * 3);
   out_norm_.resize(corner_count * 3);
   out_col_.resize(corner_count * 3);
+  out_craft_.resize(corner_count);
   out_idx_.clear();
 
   // Compute flat face normals and build non-indexed triangle soup
@@ -464,6 +444,7 @@ const MeshDesc& MeshBuilder::finalize(
       out_col_[ci * 3 + 0] = col.r;
       out_col_[ci * 3 + 1] = col.g;
       out_col_[ci * 3 + 2] = col.b;
+      out_craft_[ci] = col.craft;
       int32_t qx = static_cast<int32_t>(std::llround(p.x * 2000.0f));
       int32_t qy = static_cast<int32_t>(std::llround(p.y * 2000.0f));
       int32_t qz = static_cast<int32_t>(std::llround(p.z * 2000.0f));
@@ -511,6 +492,7 @@ const MeshDesc& MeshBuilder::finalize(
     idx_pos_.clear();
     idx_norm_.clear();
     idx_col_.clear();
+    idx_craft_.clear();
     out_idx_.resize(corner_count);
 
     std::fill(head.begin(), head.end(), -1);
@@ -542,7 +524,7 @@ const MeshDesc& MeshBuilder::finalize(
         float dc = std::fabs(idx_col_[vid * 3 + 0] - cr) +
                    std::fabs(idx_col_[vid * 3 + 1] - cg) +
                    std::fabs(idx_col_[vid * 3 + 2] - cb);
-        if (dx * dx + dy * dy + dz * dz < 1e-7f && dn < 1e-3f && dc < 0.02f) {
+        if (dx * dx + dy * dy + dz * dz < 1e-7f && dn < 1e-3f && dc < 0.02f && idx_craft_[vid] == out_craft_[ci]) {
           found = vid;
           break;
         }
@@ -558,6 +540,7 @@ const MeshDesc& MeshBuilder::finalize(
         idx_col_.push_back(cr);
         idx_col_.push_back(cg);
         idx_col_.push_back(cb);
+        idx_craft_.push_back(out_craft_[ci]);
         v_next[found] = head[slot];
         head[slot] = static_cast<int32_t>(found);
       }
@@ -570,6 +553,7 @@ const MeshDesc& MeshBuilder::finalize(
     desc_.positions = idx_pos_.data();
     desc_.normals = idx_norm_.data();
     desc_.colors = idx_col_.data();
+    desc_.crafts = idx_craft_.data();
     desc_.indices = out_idx_.data();
     desc_.vert_count = vcount;
     desc_.idx_count = corner_count;
@@ -577,6 +561,7 @@ const MeshDesc& MeshBuilder::finalize(
     desc_.positions = out_pos_.data();
     desc_.normals = out_norm_.data();
     desc_.colors = out_col_.data();
+    desc_.crafts = out_craft_.data();
     desc_.indices = nullptr;
     desc_.vert_count = corner_count;
     desc_.idx_count = 0;
@@ -585,9 +570,6 @@ const MeshDesc& MeshBuilder::finalize(
   if (aux_mode == 1) {
     desc_.aux_floats = windows.empty() ? nullptr : windows.data();
     desc_.aux_count = static_cast<uint32_t>(windows.size() / 6);
-  } else if (aux_mode == 2) {
-    desc_.aux_floats = sprigs.empty() ? nullptr : sprigs.data();
-    desc_.aux_count = static_cast<uint32_t>(sprigs.size() / 7);
   } else {
     desc_.aux_floats = nullptr;
     desc_.aux_count = 0;

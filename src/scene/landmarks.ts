@@ -44,7 +44,7 @@ import { wasmProp, type PropKey } from "./wasmAssets";
 import { loadAtlas } from "./assets";
 import type { Planting } from "./flora";
 import { labelTexture, signTexture } from "./textures";
-import { paint, rockGeometry } from "./vegetation";
+import { paint, rockGeometry, type Craft } from "./vegetation";
 import { WaterLights } from "./water";
 
 function propGeometry(key: PropKey, seed = 0, slope = 0, indexed = false): BufferGeometry {
@@ -324,19 +324,14 @@ export class Landmarks {
              cw /= max(cw.x + cw.y + cw.z, 0.0001);
              vec2 cp = vCraftP.zy * cw.x + vCraftP.xz * cw.y + vCraftP.xy * cw.z;
              vec2 uvC = abs(fract(cp * 0.34 * 0.5) * 2.0 - 1.0);
-             float sat = max(max(diffuseColor.r, diffuseColor.g), diffuseColor.b) - min(min(diffuseColor.r, diffuseColor.g), diffuseColor.b);
-             float luma = dot(diffuseColor.rgb, vec3(0.299, 0.587, 0.114));
-             float chroma = sat / max(luma, 0.05);
-             bool slopedRoof = abs(vCraftN.y) > 0.46 && abs(vCraftN.y) < 0.985;
-             vec2 cell = slopedRoof ? vec2(0.0, 0.5)
-               : (chroma < 0.42 && luma < 0.46) ? vec2(0.0, 0.0)
-               : (luma >= 0.46 && chroma < 0.52) ? vec2(0.5, 0.0)
-               : vec2(0.5, 0.5);
+             // Each face says what it is made of: timber, plaster, stone, roof tiles, or nothing to add.
+             int craft = int(vColor.a * 8.0 + 0.5);
+             vec2 cell = craft == 0 ? vec2(0.5, 0.5) : craft == 1 ? vec2(0.5, 0.0) : craft == 2 ? vec2(0.0, 0.0) : vec2(0.0, 0.5);
              vec2 stCraft = cell + 0.015 + uvC * 0.47;
              vec3 texC = texture2D(uCraft, stCraft).rgb;
              vec3 craftPbr = texture2D(uCraftPbr, stCraft).rgb;
-             float nearFade = 1.0 - smoothstep(135.0, 340.0, length(vCraftP - cameraPosition));
-             float plinthStain = (chroma < 0.42 && luma < 0.46) ? (0.78 + 0.22 * (sin(vCraftP.x * 1.85 + vCraftP.z * 2.25) * 0.5 + 0.5)) : 1.0;
+             float nearFade = craft == 4 ? 0.0 : 1.0 - smoothstep(135.0, 340.0, length(vCraftP - cameraPosition));
+             float plinthStain = craft == 2 ? 0.78 + 0.22 * (sin(vCraftP.x * 1.85 + vCraftP.z * 2.25) * 0.5 + 0.5) : 1.0;
              diffuseColor.rgb *= mix(vec3(1.0), 0.54 + texC * 0.92, nearFade * 0.86) * plinthStain;`,
           )
           .replace(
@@ -1214,9 +1209,9 @@ export class Landmarks {
     const M = lighthouseFrame();
     const solid: BufferGeometry[] = [];
     const L = new Matrix4();
-    const at = (g: BufferGeometry, hex: string, y: number, x = 0, z = 0, turn = 0) => {
+    const at = (g: BufferGeometry, hex: string, y: number, x = 0, z = 0, turn = 0, craft?: Craft) => {
       L.makeRotationY(turn).setPosition(x, y, z);
-      solid.push(paint(g, hex).applyMatrix4(L.clone().premultiply(M)));
+      solid.push(paint(g, hex, craft).applyMatrix4(L.clone().premultiply(M)));
     };
     // One ring per stripe, so that the edges between colours are straight.
     const HEIGHT = 15, BANDS = 5, waist = (t: number) => 1.55 + 0.80 * (1 - t) ** 1.6;
@@ -1225,7 +1220,7 @@ export class Landmarks {
         const t = (k + i / 2) / BANDS;
         return new Vector2(waist(t), t * HEIGHT);
       });
-      at(new LatheGeometry(ring, 24), k % 2 ? "#a5382c" : "#ece5d8", 0);
+      at(new LatheGeometry(ring, 24), k % 2 ? "#a5382c" : "#ece5d8", 0, 0, 0, 0, "plaster");
     }
     at(new CylinderGeometry(2.62, 2.80, 0.7, 24), "#8b857b", 0.05);
     // Door and a window per landing, on the side the reader arrives from

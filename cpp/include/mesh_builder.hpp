@@ -16,6 +16,8 @@ class MeshBuilder {
   void clear();
 
   static ColorRGB hex_tint(uint32_t rgb_hex, float shade = 1.0f);
+  /// Read from the colour as it was written, before light and dirt change it.
+  static Craft craft_of(uint32_t rgb_hex);
 
   uint32_t add_point(const Vec3& three_pos, const ColorRGB& c, float shade = 1.0f);
   uint32_t add_point_b(float bx, float by, float bz, const ColorRGB& c, float shade = 1.0f);
@@ -72,15 +74,8 @@ class MeshBuilder {
       uint32_t door_hex = 0x5a3b25u,
       uint32_t frame_hex = 0x3d281au);
 
-  // Botanical helpers (accept Blender Z-up points, recording Three.js sprigs if enabled)
-  void record_sprigs(bool enable) { record_sprigs_ = enable; }
-  void add_plume(
-      const Vec3& p_b, float angle, float w, float d, float h,
-      uint32_t rgb_hex, float light, int n, float tilt, float rag,
-      uint32_t& rng_state);
-
   /// Finalize geometry: computes crease-angle normals, bakes CPU AO, and outputs MeshDesc.
-  /// aux_mode: 0 = none, 1 = windows (6 floats each), 2 = sprigs (7 floats each)
+  /// aux_mode: 0 = none, 1 = windows (6 floats each)
   const MeshDesc& finalize(
       bool indexed,
       float crease_deg = 38.0f,
@@ -92,7 +87,6 @@ class MeshBuilder {
 
   // Direct read access for world / terrain builders
   std::vector<float> windows;
-  std::vector<float> sprigs;
 
  private:
   static float rand_u(uint32_t& s, float a, float b);
@@ -107,16 +101,18 @@ class MeshBuilder {
   std::vector<float> out_pos_;
   std::vector<float> out_norm_;
   std::vector<float> out_col_;
+  std::vector<float> out_craft_;
   std::vector<uint32_t> out_idx_;
 
   // Indexed compacted buffers (when indexed=true)
   std::vector<float> idx_pos_;
   std::vector<float> idx_norm_;
   std::vector<float> idx_col_;
+  std::vector<float> idx_craft_;
 
   AOBaker ao_baker_;
   MeshDesc desc_{};
-  bool record_sprigs_ = false;
+  bool roofing_ = false;
 };
 
 }  // namespace river

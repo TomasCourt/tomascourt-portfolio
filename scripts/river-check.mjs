@@ -97,7 +97,7 @@ try {
   const { Flora, plant, FLORA_KEYS } = await get("flora");
   const { S } = await get("layout");
   const { S_MIN, heightAt, terrainZones } = await get("river");
-  const { initWasmAssets, SPECIMEN_KEYS, PROP_KEYS, wasmHeightAt, syncZonesToWasm, wasmProp } = await get("wasmAssets");
+  const { initWasmAssets, SPECIES, PROP_KEYS, wasmHeightAt, syncZonesToWasm, wasmProp } = await get("wasmAssets");
   await initWasmAssets();
 
   // Canvas labels are irrelevant to projection. Avoid any real network requests.
@@ -278,7 +278,7 @@ try {
     }
     flora.dispose();
     disposeForest();
-    console.log(quality, SPECIMEN_KEYS.length, "species planted, culled and detailed");
+    console.log(quality, SPECIES.length, "species planted, culled and detailed");
     for (const key of PROP_KEYS) {
       const { geometry: geom, windows } = wasmProp(key, 0, 0, false);
       for (const a of Object.values(geom.attributes)) assert.ok(a.array.every(Number.isFinite), "non-finite prop " + key);
