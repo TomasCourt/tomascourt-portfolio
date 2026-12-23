@@ -261,7 +261,7 @@ El antialias (2 muestras en el nivel 2, 4 en el 3) se paga aparte. Por software 
 
 **Mapa de horizonte: evaluado y descartado.** Con la altura real del sol (7° a 16° de día), el valle encajonado deja entre 38 % y 75 % del suelo cercano en sombra en los cinco capítulos diurnos medidos. Oscurece justo lo que la tabla de luz pide aclarar, y suma una lectura de textura al terreno, que es lo más caro de la escena.
 
-Contraste de los textos sobre la escena: mínimo `5,0:1` en siete capítulos y tres tamaños de pantalla.
+Contraste de los textos sobre la escena: al menos `4,5:1` en siete capítulos y tres tamaños de pantalla.
 
 ## Evidencia y límites
 
