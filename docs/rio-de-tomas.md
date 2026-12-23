@@ -14,7 +14,7 @@ El río es la identidad del sitio. Conservar su recorrido, los textos en ambos i
 - Hay dos portadas WebP, una por orientación. La escena prepara primero la zona de entrada. Un worker genera tramos de terreno y vegetación. Si falla o el visitante salta de capítulo, el hilo principal puede completar el trabajo, un tramo por cuadro. Antes de levantar la portada se compilan todos los shaders y se suben todos los búferes (`warmUp` en `main.ts`).
 - El agua combina normales en movimiento, espuma, estela, rompientes y oleaje. Los perfiles superiores añaden reflejos selectivos de objetos y sombras locales. El resplandor nocturno se activa según la luz y las capacidades del equipo. El mar abierto se funde con el color del cielo en el horizonte (`SKYLINE` en `sky.ts`), y el sol y la luna iluminan el agua por separado.
 - El bosque usa diez modelos de Blender (`scripts/forest.py` → `src/scene/treePack.ts`) distribuidos en formato de bosque de galería ribereño, junto con un atlas de siluetas botánicas 1:1 (`scripts/render_silhouettes.py` → `public/media/river-silhouettes.webp`, 6 triángulos cruzados por árbol distante en lugar de geometrías plásticas). Además, `scripts/props.py` → `src/scene/propPack.ts` genera en Blender 5.2.1 veinticuatro modelos propios (tres tipologías de vivienda vernácula con ventanales reflectantes/iluminados por ciclo solar, ocho emblemas de mayor porte para los faroles de proyectos, cinco estaciones de experiencia autocontenidas, hitos de quebrada, bancas y proyector de cine, farero, cóndor y gaviotas) fusionados en la malla estática de cada parada para no sumar llamadas de dibujado. La vegetación próxima incorpora hojas con recorte alfa y anclaje proporcional a la pendiente. El suelo combina hierba mediterránea esclerófila, granito, grava y tierra; las construcciones y muelles añaden el atlas artesanal `public/media/river-craft.webp` generado con Nano Banana y optimizado a WebP.
-- Hay cuatro niveles de calidad. El nivel fija la resolución interna, las sombras y el detalle. Baja tras dos ventanas lentas de casi un segundo, sube solo en reposo y con holgura comprobada, y deja de intentar un nivel que falló dos veces (`quality.ts`). El último nivel estable se recuerda por equipo en `localStorage` (`river-quality-v4`). En reposo se dibuja uno de cada N refrescos de la pantalla, entre 25 y 37 fps. Con movimiento reducido se dibuja bajo demanda. Los tramos lejanos se ocultan y conservan sus búferes (33 MB en total); los videos sí se liberan al alejarse.
+- Hay cuatro niveles de calidad. El nivel fija la resolución interna, las sombras y el detalle. Baja tras dos ventanas lentas de casi un segundo, sube solo en reposo y con holgura comprobada, y deja de intentar un nivel que falló dos veces (`quality.ts`). El último nivel estable se recuerda por equipo en `localStorage` (`river-quality-v4`). En reposo se dibuja uno de cada N refrescos de la pantalla, entre 25 y 37 fps. Con movimiento reducido se dibuja bajo demanda. Los tramos lejanos se ocultan y conservan sus búferes (19 MB en total); los videos sí se liberan al alejarse.
 
 ## Cómo ejecutarlo y revisarlo
 
@@ -58,6 +58,9 @@ Para revisar la auditoría original, abrir **docs/recorrido/index.html** directa
 | `src/scene/main.ts`, `frameClock.ts`, `quality.ts` | Renderizado, ritmo de cuadros, nivel de calidad, ciclo de vida y liberación de recursos. |
 | `src/scene/assets.ts`, `scripts/asset-hashes.mjs` | Descarga de atlas y Wasm. La compilación agrega a cada dirección el hash del archivo (`?v=`), y `vercel.json` guarda esas respuestas por un año. |
 | `src/scripts/fold.js` | Pliega los detalles en pantallas angostas. Va incrustado en el HTML para correr antes del primer pintado. |
+| `flora.ts` en `src/scene/` | Dibuja todo lo sembrado: poses en una textura, celdas de 24 m, nivel de detalle por altura en píxeles y pasada de sombra propia. |
+| `noise.ts`, `post.ts` en `src/scene/` | Ruido horneado una vez en la GPU, y una sola pasada final con resplandor, color y grano. |
+| `scripts/lod_scans.mjs` | Agrega a `river-scans.bin` las mallas livianas. Se corre después de `bake_fab_scans.py`. |
 | `terrain.ts`, `terrain.worker.ts`, `vegetation.ts`, `wasmAssets.ts` en `src/scene/` | Mallas de terreno, dispersión ribereña, transferencia de atributos y puente con `public/wasm/river_assets.wasm`. |
 | `cpp/include/*.hpp`, `cpp/src/*.cpp`, `scripts/build-cpp.mjs` | Motor geométrico C++20 compilado a WebAssembly (`wasm32-wasi`): matemática exacta del río, botánica, arquitectura vernácula paramétrica, normales por ángulo de pliegue y oclusión ambiental (AO). |
 | `water.ts`, `sky.ts`, `atmosphere.ts`, `glow.ts`, `particles.ts` en `src/scene/` | Materiales, luz, clima, partículas y evolución de la hora del día. |
@@ -205,7 +208,27 @@ Medido en la compilación de producción con Chrome y render por software (Swift
 
 Para que siga en cero, un material nuevo tiene que existir antes de `warmUp`, con sus mapas ya asignados (agregar o quitar un mapa cambia el shader) y con `customProgramCacheKey` propio si usa `onBeforeCompile`. Las luces no deben cambiar `castShadow` en marcha.
 
-Falta medir FPS en equipos reales con `/?riverStats&riverTour`. Los triángulos por cuadro siguen altos (mediana de `1,5–1,7 M` en escritorio); eso es la fase 2.
+Falta medir FPS en equipos reales con `/?riverStats&riverTour`.
+
+## Fase 2 de optimización (diciembre de 2026)
+
+Mismo método y mismas condiciones. «Antes» es la fase 1; el costo por cuadro se compara con `8ef8b17`, dibujando de verdad por software.
+
+| | Antes | Después |
+| --- | ---: | ---: |
+| Triángulos en la parada más pesada (Tecton) | `2.117.000` | **`374.000`** |
+| Triángulos por cuadro en el recorrido, mediana | `1.750.000` | **`286.000`** |
+| Lo mismo en móvil | `615.000` | **`74.000`** |
+| Triángulos por pasada de sombra, mediana | `700.000` | **`41.000`** |
+| Búferes subidos en la bajada | `212 MB` | **`50 MB`** |
+| Mayor subida de búferes en un cuadro, al volver | `741 KB` | **`36 KB`** |
+| Tiempo de dibujar un cuadro, `#top` / Tecton / Hope / contacto | `2,18` / `2,29` / `1,61` / `1,17 s` | **`1,27` / `1,31` / `0,87` / `0,54 s`** |
+
+`npm run test:river` cuenta los triángulos en vista a lo largo de todo el río y falla sobre `450.000` en escritorio o `150.000` en móvil. Hoy el máximo es `306.000` y `79.000`.
+
+- Para sembrar una especie nueva: agregarla en `FLORA_KEYS` y `HEIGHT` (`flora.ts`) y describir sus niveles en `forestSpecies` (`vegetation.ts`).
+- El terreno sigue siendo lo más caro de la escena. Cada lectura de textura que se agregue a `evalGround` se paga en casi toda la pantalla.
+- El orden de dibujo importa: plantas y casas, agua profunda, terreno, orillas y al final el cielo.
 
 ## Evidencia y límites
 

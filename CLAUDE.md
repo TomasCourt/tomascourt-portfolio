@@ -33,6 +33,8 @@ Tomás Court's portfolio: a scroll-driven trip down a river in 3D. The river sta
   - `main.ts`: bootstrap, shader warm-up, render loop and picking.
   - `quality.ts`: picks the quality level from frame and GPU times.
   - `assets.ts`: atlas and wasm downloads, with content hashes. Load scene files through it.
+  - `flora.ts`: draws everything planted, with its level of detail. `vegetation.ts` describes the species.
+  - `noise.ts`, `post.ts`: noise baked once, and the single pass that finishes the picture.
 - `docs/content-sources.md` records where every piece of content came from and the decisions made about it. Update it when Tomás sends new material.
 
 ## The river coordinate system
