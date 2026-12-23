@@ -72,11 +72,26 @@ const SHAPES: Partial<Record<FloraKey, FloraKey[]>> = {
   cliff: ["cliff", "cliff_b"],
 };
 
+const TREES = new Set<FloraKey>(["pines", "araucaria", "leafy", "poplar", "peumo"]);
+/** Spreads the numbers 0, 1, 2… evenly over 0 to 1, without a rhythm the eye can follow. */
+const spread = (i: number, step: number) => (i * step) % 1;
+
 export function deal(planting: Planting): Planting {
   return planting.flatMap(({ key, poses, colors }) => {
     const shapes = SHAPES[key];
     if (!shapes) return [{ key, poses, colors }];
-    const turn = (i: number) => shapes[(i * 7 + Math.floor(i / 3)) % shapes.length];
+    const tree = TREES.has(key);
+    const turn = (i: number) => shapes[Math.floor(spread(i, 0.6180339887) * shapes.length * 2) % shapes.length];
+    if (tree) {
+      // Half of the trees are mirrored and each has its own proportions: four outlines and more
+      // for every species, without another model.
+      poses = poses.slice();
+      for (let i = 0; i < poses.length / 16; i++) {
+        if (spread(i, 0.6180339887) >= 0.5) for (let c = 0; c < 3; c++) poses[i * 16 + c] *= -1;
+        const tall = 0.88 + 0.26 * spread(i, 0.7548776662);
+        for (let c = 4; c < 7; c++) poses[i * 16 + c] *= tall;
+      }
+    }
     return [...new Set(shapes)].map((shape) => ({
       key: shape,
       poses: poses.filter((_, i) => turn(Math.floor(i / 16)) === shape),

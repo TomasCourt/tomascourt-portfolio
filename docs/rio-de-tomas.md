@@ -13,7 +13,7 @@ El río es la identidad del sitio. Conservar su recorrido, los textos en ambos i
 - El relato, las fotos, los enlaces y el CV viven en HTML. La cámara acompaña el desplazamiento. El índice ofrece los ocho capítulos, lectura sin 3D, sonido opcional y vista de paisaje. El audio se sintetiza al activarlo y se suspende durante los pitches y al ocultar la página.
 - Hay dos portadas WebP, una por orientación, y cuatro vistas fijas del río (`still-*.webp`) para quien pide menos movimiento, ahorra datos o no tiene GPU. En ese caso no se descarga nada de 3D hasta pulsar «Ver el río en 3D», y la elección se recuerda (`river-3d`). La escena prepara primero la zona de entrada. Un worker genera tramos de terreno y vegetación. Si falla o el visitante salta de capítulo, el hilo principal puede completar el trabajo, un tramo por cuadro. Antes de levantar la portada se compilan todos los shaders y se suben todos los búferes (`warmUp` en `main.ts`).
 - El agua combina normales en movimiento, espuma, estela, rompientes y oleaje. Los perfiles superiores añaden reflejos selectivos de objetos y sombras locales. El resplandor nocturno se activa según la luz y las capacidades del equipo. El mar abierto se funde con el color del cielo en el horizonte (`SKYLINE` en `sky.ts`), y el sol y la luna iluminan el agua por separado.
-- Todo lo sembrado son catorce modelos hechos por reglas en Blender (`blender/assets/`): araucaria, pino, álamo, peumo, quillay, matorral, chagual, coirón, junco, tres rocas, tronco, muro de muelle, risco y el roquerío del faro. El follaje es geometría sólida y el color va en los vértices, sin hojas transparentes ni atlas de vegetación. Cada árbol tiene dos variantes y cuatro niveles de detalle. Las construcciones salen del motor C++ y cada pieza lleva el material de que está hecha (`Craft`: madera, estuco, piedra, teja).
+- Todo lo sembrado son catorce modelos hechos por reglas en Blender (`blender/assets/`): araucaria, pino, álamo, peumo, quillay, matorral, chagual, coirón, junco, tres rocas, tronco, muro de muelle, risco y el roquerío del faro. El follaje es geometría sólida y el color va en los vértices, sin hojas transparentes ni atlas de vegetación. Cada árbol tiene dos variantes y cuatro niveles de detalle; al sembrar, `deal` (`vegetation.ts`) reparte las variantes, pone la mitad en espejo y varía la proporción. Las construcciones salen del motor C++ y cada pieza lleva el material de que está hecha (`Craft`: madera, estuco, piedra, teja).
 - Hay cuatro niveles de calidad. El nivel fija la resolución interna, las sombras y el detalle. Baja tras dos ventanas lentas de casi un segundo, sube solo en reposo y con holgura comprobada, y deja de intentar un nivel que falló dos veces (`quality.ts`). El último nivel estable se recuerda por equipo en `localStorage` (`river-quality-v5`). En la primera visita, `probe` dibuja hasta 30 cuadros bajo la portada y elige el nivel midiendo la GPU. En reposo se dibuja uno de cada N refrescos de la pantalla, entre 25 y 37 fps. Con movimiento reducido se dibuja bajo demanda. Los tramos lejanos se ocultan y conservan sus búferes (19 MB en total); los videos sí se liberan al alejarse.
 
 ## Cómo ejecutarlo y revisarlo
@@ -243,7 +243,7 @@ Mismo método. «Antes» es `8ef8b17`, el punto de partida.
 | | Antes | Después |
 | --- | ---: | ---: |
 | Descarga hasta el primer cuadro 3D, escritorio / móvil | `3.192` / `3.103 KB` | **`1.236` / `1.177 KB`** |
-| Triángulos en la vista más pesada, escritorio / móvil | `2.117.000` / sin medir | **`377.000` / `84.000`** |
+| Triángulos en la vista más pesada, escritorio / móvil | `2.117.000` / sin medir | **`376.000` / `85.000`** |
 | Tiempo de dibujar un cuadro sin antialias, `#top` / Tecton / Hope / contacto | `2,17` / `2,35` / `1,68` / `1,16 s` | **`1,03` / `0,87` / `0,61` / `0,44 s`** |
 | Lo mismo en móvil, `#top` / Tecton / contacto | `0,67` / `0,61` / `0,84 s` | **`0,37` / `0,30` / `0,37 s`** |
 | Texturas en la GPU, escritorio | `121 MB` | **`90 MB`** |
@@ -253,7 +253,7 @@ Mismo método. «Antes» es `8ef8b17`, el punto de partida.
 
 El antialias (2 muestras en el nivel 2, 4 en el 3) se paga aparte. Por software devuelve el cuadro al tiempo de partida; en una GPU real cuesta mucho menos, y falta medirlo.
 
-**Fase 3.** Catorce modelos nuevos reemplazan los escaneos, las siluetas y las hojas. La torre del faro es una sola pieza torneada con franjas rectas y su roquerío, una sola malla. Cada pieza de las construcciones sabe de qué material es.
+**Fase 3.** Catorce modelos nuevos reemplazan los escaneos, las siluetas y las hojas. En 99 % de los casos hay cinco siluetas o más entre un árbol y sus nueve vecinos. La torre del faro es una sola pieza torneada con franjas rectas y su roquerío, una sola malla. Cada pieza de las construcciones sabe de qué material es.
 
 **Fase 4.** Cada capítulo tiene su luz (`KEYS` en `atmosphere.ts`). El agua usa ondas de un Ocean Modifier de Blender, la orilla tiene franja húmeda y espuma, y `Craft` y el terreno comparten la altura sobre el agua (`aBiome.w`).
 
