@@ -41,8 +41,19 @@ const HEIGHT: ReadonlyArray<readonly [number, number]> = [
 ];
 const BACK = 38;
 const HERO_AT = 72;
+/** Metres over which the boat eases away from the opening mooring, instead of starting at full speed. */
+const CAST_OFF = 34;
+/** Fastest the view may turn, in radians per second (4.2 degrees per frame at 60 Hz). */
+const MAX_TURN = (252 * Math.PI) / 180;
+/** Below this the view counts as settled, in radians per second. */
+const SETTLED = (0.25 * Math.PI) / 180;
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
+/** max(a, b) with a rounded corner `k` wide on each side. Exact outside it. */
+const softMax = (a: number, b: number, k: number) => {
+  const h = clamp(0.5 + (0.5 * (a - b)) / k, 0, 1);
+  return lerp(b, a, h) + k * h * (1 - h);
+};
 
 export class CameraRig {
   s = 0;
@@ -58,9 +69,12 @@ export class CameraRig {
   private dir = new Vector3();
   private lat = 0;
   private poiMix = new Vector3();
-  /** the point actually looked at: follows the wanted target smoothly */
-  private look = new Vector3();
-  private lookReady = false;
+  /** the way the boat is actually facing: turns towards the wanted view at a bounded rate */
+  private gazeYaw = 0;
+  private gazePitch = 0;
+  private gazeReady = false;
+  /** false while the view is still visibly turning */
+  settled = true;
 
   constructor(
     readonly camera: PerspectiveCamera,
@@ -77,7 +91,7 @@ export class CameraRig {
 
   jump(s: number) {
     this.s = s;
-    this.lookReady = false;
+    this.gazeReady = false;
   }
 
   update(targetS: number, dt: number, time: number, reducedMotion: boolean) {
@@ -114,7 +128,7 @@ export class CameraRig {
     const coast = smoothstep(2570, 2770, s);
     const portrait = 1 - smoothstep(0.65, 1.3, this.camera.aspect);
     const prox = keyed([[0, 0], [1620, 0], [1844, 14], [2080, 10], [2392, 8], [2580, 0]], s);
-    const camS = Math.max(s - (BACK - prox) - coast * (s - 2690), HERO_AT);
+    const camS = softMax(s - (BACK - prox) - coast * (s - 2690), HERO_AT, CAST_OFF);
     const f = frameAt(camS);
     const R = halfWidth(camS);
     const wantLat = wSum > 0 ? -Math.min(R * 0.45, 7) * (side / wSum) : 0;
@@ -141,18 +155,6 @@ export class CameraRig {
       const pull = lerp(w, wPortrait, portrait * (1 - coast));
       this.target.lerp(this.poiMix.multiplyScalar(1 / wSum), pull);
     }
-    // ease the gaze towards the wanted point so any remaining kink in the path is smoothed out
-    if (!this.lookReady || reducedMotion) {
-      this.look.copy(this.target);
-      this.lookReady = true;
-    } else {
-      // Reacquire after a long navigation jump, before the old target
-      // slips behind the boat.
-      if (this.look.distanceToSquared(this.target) > 32 ** 2) this.look.copy(this.target);
-      else this.look.lerp(this.target, damp(5, dt));
-    }
-    this.target.copy(this.look);
-
     // blend from the hero shot (looking back up at the peak) by turning, not by sliding the target
     this.dir.copy(this.target).sub(this.pos).normalize();
     let yaw = Math.atan2(this.dir.x, this.dir.z);
@@ -179,6 +181,28 @@ export class CameraRig {
       const lampPitch = Math.atan2(delta.y, Math.hypot(delta.x, delta.z) * Math.cos(offset));
       pitch = lerp(pitch, lampPitch - Math.atan(half * lerp(0.46, 0.62, portrait)), coast);
     }
+    // Ease the final direction, not the point looked at. A point 30 m away sweeps past the boat
+    // on a fast scroll, and chasing it swung the view by up to 97 degrees in one frame.
+    if (!this.gazeReady || reducedMotion) {
+      this.gazeYaw = yaw;
+      this.gazePitch = pitch;
+      this.gazeReady = this.settled = true;
+    } else {
+      const k = damp(5, dt);
+      let turnYaw = wrap(yaw - this.gazeYaw) * k;
+      let turnPitch = (pitch - this.gazePitch) * k;
+      const turned = Math.hypot(turnYaw * Math.cos(this.gazePitch), turnPitch);
+      const limit = MAX_TURN * dt;
+      if (turned > limit) {
+        turnYaw *= limit / turned;
+        turnPitch *= limit / turned;
+      }
+      this.gazeYaw = wrap(this.gazeYaw + turnYaw);
+      this.gazePitch += turnPitch;
+      this.settled = turned < SETTLED * dt;
+    }
+    yaw = this.gazeYaw;
+    pitch = this.gazePitch;
     if (!reducedMotion) {
       yaw -= this.px * 0.046;
       pitch += this.py * 0.028;

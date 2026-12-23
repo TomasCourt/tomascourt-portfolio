@@ -243,6 +243,30 @@ try {
       assert.ok(maxTurn < Math.PI / 18, `camera jump exceeds 10 degrees per 2 m (${(maxTurn * 180 / Math.PI).toFixed(2)}° at s=${maxTurnS}, aspect=${aspect.toFixed(2)})`);
       console.log(quality, aspect.toFixed(2), "max turn", (maxTurn * 180 / Math.PI).toFixed(2));
     }
+    // Scrolling fast must never swing the view. Targets move at 60 to 300 m/s, which is what
+    // 300 to 1500 px/s of scroll asks for; the older settled-pose check above cannot see this.
+    for (const aspect of [390 / 844, 16 / 9]) for (const dir of [1, -1]) for (const speed of [60, 120, 200, 300]) {
+      const camera = new PerspectiveCamera(aspect < 0.8 ? 68 : 55, aspect, 0.5, 7000);
+      const rig = new CameraRig(camera, landmarks.pois);
+      const dt = 1 / 60;
+      let target = dir > 0 ? 0 : S.end, before, worst = 0, worstS = 0;
+      rig.jump(target);
+      for (let i = 0; i < 240; i++) rig.update(target, dt, 4 + i * dt, false);
+      for (let i = 0; i < 6000 && rig.s >= 0; i++) {
+        target = Math.min(S.end, Math.max(0, target + dir * speed * dt));
+        rig.update(target, dt, 8 + i * dt, false);
+        camera.updateMatrixWorld();
+        const now = camera.getWorldDirection(new Vector3());
+        if (before) {
+          const turn = now.angleTo(before) * 180 / Math.PI;
+          if (turn > worst) { worst = turn; worstS = rig.s; }
+        }
+        before = now;
+        if (Math.abs(rig.s - target) < 0.01 && (target === 0 || target === S.end)) break;
+      }
+      assert.ok(worst < 6, `view swings ${worst.toFixed(1)} degrees in one frame at s=${worstS.toFixed(0)} (${speed} m/s, aspect ${aspect.toFixed(2)})`);
+      if (speed === 300) console.log(quality, aspect.toFixed(2), dir > 0 ? "down" : "up", "at 300 m/s, worst frame", worst.toFixed(2), "degrees");
+    }
     landmarks.dispose();
   }
 } finally {
