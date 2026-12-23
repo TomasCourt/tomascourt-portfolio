@@ -114,7 +114,7 @@ const WATER: ReadonlyArray<readonly [number, number]> = [
 export const WATERFALLS = [176, 300, 431];
 
 const WIDTH: ReadonlyArray<readonly [number, number]> = [
-  [S_MIN, 0], [-12, 0], [-4, 8], [25, 11], [55, 6], [95, 3.4], [300, 4.4], [580, 5.5], [700, 9],
+  [S_MIN, 0], [-12, 0], [-4, 9], [25, 13], [55, 10], [95, 5.2], [300, 4.4], [580, 5.5], [700, 9],
   [1000, 13], [1460, 18], [1600, 22], [1840, 26], [2380, 34], [2640, 46], [2780, 82], [2880, 170],
   [2960, 420],
 ];
@@ -132,7 +132,11 @@ const BANK: ReadonlyArray<readonly [number, number]> = [
 ];
 
 export const waterLevel = (s: number) => keyed(WATER, s, false);
-export const halfWidth = (s: number) => keyed(WIDTH, s);
+export const halfWidth = (s: number) => {
+  const base = keyed(WIDTH, s);
+  const amp = Math.min(1.8, base * 0.085) * (1 - smoothstep(2560, 2730, s));
+  return base + amp * (0.65 * Math.sin(s * 0.087) + 0.35 * Math.sin(s * 0.21));
+};
 export const riverDepth = (s: number) => keyed(DEPTH, s);
 export const floodplain = (s: number) => keyed(PLAIN, s);
 
@@ -152,6 +156,7 @@ export interface Zone {
   top?: number;
 }
 const zones: Zone[] = [];
+export const terrainZones = () => zones.slice();
 export function addZone(z: Zone) {
   zones.push(z);
 }
@@ -174,7 +179,9 @@ export function heightAt(s: number, v: number): number {
   const x = f.x + f.rx * v;
   const z = f.z + f.rz * v;
   const W = waterLevel(s);
-  const R = halfWidth(s);
+  const side = v < 0 ? -1 : 1;
+  const R = halfWidth(s) + smoothstep(12,80,s)*(1-smoothstep(2500,2690,s))*
+    (0.62*Math.sin(s*.37+side*1.45) + 0.35*Math.sin(s*.69+side*3.85));
   const a = Math.abs(v);
   let h: number;
   if (a < R) {
@@ -186,15 +193,22 @@ export function heightAt(s: number, v: number): number {
     const Hh = keyed(HILLS, s);
     const Bw = keyed(BANK, s);
     const plain = W + LIP * smoothstep(0, 2.5, d) + 0.8 * smoothstep(4, P + 6, d);
-    const far = Math.max(0, d - P);
+    // Leave a shallow, asymmetric shelf around the spring.
+    const alpine = 1 - smoothstep(10, 175, s);
+    const shelf = alpine * (15 + 10 * Math.sin(s * 0.034 + Math.sign(v)));
+    const far = Math.max(0, d - P - shelf);
     const tier1 = Hh * smoothstep(0, Bw, far);
     const tier2 = Hh * 0.95 * smoothstep(Bw * 0.8, Bw * 2.7, far);
-    const ridge = ridged(x * 0.0032 + 11.3, z * 0.0032 - 4.1, 5);
+    const warp = fbm(x * 0.009, z * 0.007, 2);
+    const ridge = ridged(x * 0.0032 + 11.3 + warp * 0.17, z * 0.0032 - 4.1 - warp * 0.11, 4);
+    const ravine = Math.max(0, 1 - Math.abs(Math.sin(s * 0.077 + warp * 2 + v * 0.017)) * 3);
     const rough = fbm(x * 0.006, z * 0.006, 5);
     const bankFade = smoothstep(0, 6, d);
     h =
       plain +
-      (tier1 + tier2) * (0.7 + 0.6 * ridge) +
+      (fbm(x*.119,z*.119,2)*.34 + fbm(x*.038,z*.045,2)*.48)*smoothstep(.4,4,d) +
+      (ridged(x*.042,z*.051,2)-.5)*smoothstep(6,38,far)*3.7 +
+      (tier1 + tier2) * (0.7 + 0.6 * ridge - 0.115 * ravine * ravine) * (1 - alpine * 0.39) +
       rough * (1.0 + (tier1 + tier2) * 0.26) * bankFade +
       fbm(x * 0.03, z * 0.03, 3) * 0.55 * bankFade;
   }
@@ -202,8 +216,14 @@ export function heightAt(s: number, v: number): number {
   // (where the dawn glows) between two snowy peaks.
   if (s < -10) {
     const rise = smoothstep(-10, -380, s);
-    const pass = 0.18 + 0.82 * smoothstep(30, 230, a);
+    const pass = 0.12 + 0.59 * smoothstep(24, 225, Math.abs(v + 32 * Math.sin(s * 0.014)));
     h += rise * pass * (150 + ridged(x * 0.004 + 3.7, z * 0.004, 5) * 190);
+  }
+  // Staggered snow ridges above the source. Keep the skyline low enough
+  // that the river is visible in the same frame as the peaks.
+  if (s < -105) {
+    const crest = Math.max(0, 1 - Math.abs(v + 63) / 106, 0.82 - Math.abs(v - 82) / 85);
+    h += smoothstep(-105, -378, s) * crest * (82 + 58 * ridged(x * 0.018, z * 0.016, 3));
   }
   // Village plots, screen lawns and the lighthouse headland.
   if (a > R + 0.5) {

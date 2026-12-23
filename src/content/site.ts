@@ -22,8 +22,16 @@ export const profile = {
 };
 
 export const ui = {
+  index: { es: "Capítulos", en: "Chapters" },
+  reading: { es: "Leer sin 3D", en: "Read without 3D" },
+  river: { es: "Volver al río", en: "Back to the river" },
   portraitAlt: { es: "Retrato de Tomás Court", en: "Portrait of Tomás Court" },
   showImage: { es: "Ver imagen", en: "Show image" },
+  zoomImage: { es: "Ampliar imagen", en: "Expand image" },
+  prevImage: { es: "Imagen anterior", en: "Previous image" },
+  nextImage: { es: "Siguiente imagen", en: "Next image" },
+  backToProjects: { es: "Ver proyectos", en: "Back to projects" },
+  backToStart: { es: "Volver al inicio", en: "Back to start" },
   scrollHint: { es: "Desliza para bajar el río", en: "Scroll to follow the river" },
   skip: { es: "Saltar al contacto", en: "Skip to contact" },
   nav: {
@@ -41,12 +49,13 @@ export const ui = {
   copy: { es: "Copiar correo", en: "Copy email" },
   copied: { es: "Copiado", en: "Copied" },
   loading: { es: "Preparando el río", en: "Preparing the river" },
+  start3d: { es: "Ver el río en 3D", en: "See the river in 3D" },
   langName: { es: "English", en: "Español" },
   langHref: { es: "/en/", en: "/" },
   now: { es: "Hoy", en: "Now" },
   footer: {
-    es: "Hecho a mano con Three.js y Astro. El río y todo lo que hay en él se genera en tu navegador.",
-    en: "Handmade with Three.js and Astro. The river and everything on it is generated in your browser.",
+    es: "Hecho a mano con Three.js, Blender y Astro. El río se construye y se dibuja en tu navegador.",
+    en: "Handmade with Three.js, Blender and Astro. The river is built and drawn in your browser.",
   },
   noWebgl: {
     es: "Tu navegador no pudo dibujar el río en 3D, pero toda la historia sigue aquí.",

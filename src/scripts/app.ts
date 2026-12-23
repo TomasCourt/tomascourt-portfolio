@@ -1,10 +1,13 @@
 // Page behaviour: maps scroll position to a place on the river, smooth scrolling, navigation,
 // the pitch player, and starting the 3D scene (loaded after the text is already usable).
 
+import { riverAudio } from "./riverAudio";
 import Lenis from "lenis";
 import "lenis/dist/lenis.css";
 import type { PickType, SceneData } from "../scene/landmarks";
+import { device, prefersStill } from "../scene/device";
 import { S } from "../scene/layout";
+import { stills } from "./stills";
 
 interface Anchor {
   y: number;
@@ -13,18 +16,29 @@ interface Anchor {
 
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 
-function webglAvailable() {
-  try {
-    const c = document.createElement("canvas");
-    return !!(c.getContext("webgl2") || c.getContext("webgl"));
-  } catch {
-    return false;
-  }
-}
-
 export function boot() {
   const root = document.documentElement;
-  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reading = new URLSearchParams(location.search).get("view") === "read";
+  const chapters = document.querySelector<HTMLDetailsElement>(".chapters")!;
+  const mode = chapters.querySelector<HTMLAnchorElement>(".reading-link")!;
+  if (reading) {
+    root.classList.add("reading");
+    mode.textContent = mode.dataset.river!;
+  }
+  mode.addEventListener("click", () => {
+    const current = storyAnchor();
+    mode.href = location.pathname + (reading ? "" : "?view=read") + current;
+  });
+  document.addEventListener("click", event => {
+    if (!chapters.contains(event.target as Node) || (event.target as Element).closest("a")) chapters.open = false;
+  });
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && chapters.open) {
+      chapters.open = false;
+      chapters.querySelector("summary")?.focus();
+    }
+  });
+  const reduced = reading || matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (reduced) root.classList.add("reduced-motion");
   const story = document.getElementById("story")!;
 
@@ -63,15 +77,18 @@ export function boot() {
 
   // ---------------------------------------------------------------------------
   // smooth scrolling
-  const lenis = reduced ? null : new Lenis({ lerp: 0.085, wheelMultiplier: 0.85, touchMultiplier: 1.3, autoRaf: true });
+  const tour = !reduced && new URLSearchParams(location.search).has("riverTour");
+  const lenis = reduced || tour ? null : new Lenis({ lerp: 0.085, wheelMultiplier: 0.85, touchMultiplier: 1.3, autoRaf: true });
 
   const scrollToEl = (el: Element | null) => {
     if (!el) return;
     const target = el as HTMLElement;
     const y = target.id === "top" ? 0 : clamp(sectionCenter(target), 0, maxScroll);
+    target.tabIndex = -1;
+    target.focus({preventScroll:true});
     if (lenis) {
       const dist = Math.abs(y - window.scrollY);
-      lenis.scrollTo(y, { duration: clamp(dist / 2600, 1.1, 4.5) });
+      lenis.scrollTo(y, { duration: clamp(dist / 6300, 0.35, 1.05) });
     } else {
       window.scrollTo({ top: y, behavior: "auto" });
     }
@@ -82,7 +99,7 @@ export function boot() {
       if (!href?.startsWith("#")) return;
       e.preventDefault();
       scrollToEl(document.querySelector(href));
-      history.replaceState(null, "", href === "#top" ? location.pathname : href);
+      history.replaceState(null, "", href === "#top" ? location.href.split("#")[0] : href);
     });
   });
 
@@ -91,25 +108,39 @@ export function boot() {
   const fill = document.getElementById("rail-fill");
   const marks = Array.from(document.querySelectorAll<HTMLLIElement>(".rail__marks li"));
   const navLinks = Array.from(document.querySelectorAll<HTMLAnchorElement>(".nav a"));
+  const curve = (t: number) => 20 + 8*Math.sin(16*t) + 4*Math.sin(29*t);
+  const path = Array.from({length:101}, (_,i) => (i ? "L" : "M") + curve(i/100).toFixed(2) + " " + i*4).join(" ");
+  fill?.setAttribute("d", path);
+  document.getElementById("rail-base")?.setAttribute("d",path);
   function layoutRail() {
     for (const m of marks) {
       const el = document.querySelector<HTMLElement>(m.dataset.target!);
       if (!el) continue;
       const y = clamp(sectionCenter(el), 0, maxScroll);
       m.style.top = `${(y / maxScroll) * 100}%`;
+      m.style.left = (curve(y/maxScroll)*2.5) + "%";
       m.dataset.y = String(y);
       m.onclick = () => scrollToEl(el);
     }
+    // Until here they were all piled up at the top of the page.
+    marks[0]?.parentElement?.classList.add("is-placed");
+  }
+  function storyAnchor() {
+    if (window.scrollY < 40) return "";
+    const nearest = Array.from(story.querySelectorAll<HTMLElement>("[data-s][id]"))
+      .map(el => ({id:el.id, distance:Math.abs(sectionCenter(el)-window.scrollY)}))
+      .sort((a,b) => a.distance-b.distance)[0];
+    return nearest ? "#" + nearest.id : location.hash;
   }
   const onScroll = () => {
     const y = window.scrollY;
-    if (fill) fill.style.transform = `scaleY(${clamp(y / maxScroll, 0, 1)})`;
+    if (fill) fill.style.strokeDashoffset = String(1-clamp(y / maxScroll, 0, 1));
     let active = -1;
     marks.forEach((m, i) => {
       if (y + window.innerHeight * 0.3 >= Number(m.dataset.y ?? Infinity)) active = i;
     });
     marks.forEach((m, i) => m.classList.toggle("is-active", i === active));
-    navLinks.forEach((a, i) => a.classList.toggle("is-active", i === active));
+    navLinks.forEach(a => a.classList.toggle("is-active", a.hash === marks[active]?.dataset.target));
     root.classList.toggle("scrolled", y > 40);
   };
   window.addEventListener("scroll", onScroll, { passive: true });
@@ -117,6 +148,7 @@ export function boot() {
   // ---------------------------------------------------------------------------
   // cards fade in as they arrive
   if (!reduced && "IntersectionObserver" in window) {
+    root.classList.add("reveal-enabled");
     const io = new IntersectionObserver(
       (entries) => {
         for (const e of entries) e.target.classList.toggle("is-visible", e.isIntersecting);
@@ -136,9 +168,11 @@ export function boot() {
   >;
   const dialog = document.getElementById("player") as HTMLDialogElement;
   const video = document.getElementById("player-video") as HTMLVideoElement;
-  const openPitch = (id: string) => {
+  let pitchOpener: HTMLElement | null = null;
+  const openPitch = (id: string, opener?: HTMLElement | null) => {
     const p = pitchData[id];
     if (!p) return;
+    pitchOpener = opener ?? document.querySelector<HTMLElement>(`#pitch-${id} [data-pitch]`) ?? (document.activeElement as HTMLElement | null);
     dialog.classList.toggle("player--tall", p.aspect < 1);
     dialog.setAttribute("aria-label", p.title);
     video.poster = p.poster;
@@ -153,6 +187,9 @@ export function boot() {
     video.load();
     if (dialog.open) dialog.close();
     lenis?.start();
+    const opener = pitchOpener;
+    pitchOpener = null;
+    opener?.focus({ preventScroll: true });
   };
   // project galleries: thumbnails swap the main image
   document.querySelectorAll<HTMLElement>(".project__thumbs").forEach((strip) => {
@@ -168,7 +205,73 @@ export function boot() {
     );
   });
 
-  document.querySelectorAll<HTMLElement>("[data-pitch]").forEach((b) => b.addEventListener("click", () => openPitch(b.dataset.pitch!)));
+  // project gallery lightbox
+  const lightbox = document.getElementById("lightbox") as HTMLDialogElement;
+  const lbImg = document.getElementById("lightbox-img") as HTMLImageElement;
+  const lbCaption = document.getElementById("lightbox-caption")!;
+  const lbPrev = document.getElementById("lightbox-prev") as HTMLButtonElement;
+  const lbNext = document.getElementById("lightbox-next") as HTMLButtonElement;
+  let lbItems: string[] = [];
+  let lbIndex = 0;
+  let lbTitle = "";
+  let lbNote = "";
+  let lbOpener: HTMLElement | null = null;
+  const renderLightbox = () => {
+    const src = lbItems[lbIndex];
+    if (!src) return;
+    lbImg.src = src;
+    lbImg.alt = lbNote ? `${lbTitle}: ${lbNote}` : lbTitle;
+    const multi = lbItems.length > 1;
+    lbPrev.hidden = lbNext.hidden = !multi;
+    lbCaption.textContent = [lbTitle, lbNote, multi ? `${lbIndex + 1} / ${lbItems.length}` : ""].filter(Boolean).join(" · ");
+  };
+  const closeLightbox = () => {
+    if (lightbox.open) lightbox.close();
+    lbImg.removeAttribute("src");
+    lenis?.start();
+    const opener = lbOpener;
+    lbOpener = null;
+    opener?.focus({ preventScroll: true });
+  };
+  document.querySelectorAll<HTMLButtonElement>("[data-lightbox]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const img = btn.querySelector<HTMLImageElement>(".project__img");
+      const currentSrc = img?.getAttribute("src") || "";
+      const rawGallery = btn.dataset.gallery;
+      lbItems = rawGallery ? (JSON.parse(rawGallery) as string[]) : currentSrc ? [currentSrc] : [];
+      lbIndex = Math.max(0, lbItems.indexOf(currentSrc));
+      lbTitle = btn.dataset.title || "";
+      lbNote = btn.dataset.caption || "";
+      lbOpener = btn;
+      renderLightbox();
+      lightbox.showModal();
+      lenis?.stop();
+    });
+  });
+  lbPrev.addEventListener("click", () => {
+    if (lbItems.length < 2) return;
+    lbIndex = (lbIndex - 1 + lbItems.length) % lbItems.length;
+    renderLightbox();
+  });
+  lbNext.addEventListener("click", () => {
+    if (lbItems.length < 2) return;
+    lbIndex = (lbIndex + 1) % lbItems.length;
+    renderLightbox();
+  });
+  document.getElementById("lightbox-close")!.addEventListener("click", closeLightbox);
+  lightbox.addEventListener("click", (e) => {
+    if (e.target === lightbox) closeLightbox();
+  });
+  lightbox.addEventListener("cancel", (e) => {
+    e.preventDefault();
+    closeLightbox();
+  });
+  lightbox.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowLeft") lbPrev.click();
+    if (e.key === "ArrowRight") lbNext.click();
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-pitch]").forEach((b) => b.addEventListener("click", () => openPitch(b.dataset.pitch!, b)));
   document.getElementById("player-close")!.addEventListener("click", closePitch);
   dialog.addEventListener("click", (e) => {
     if (e.target === dialog) closePitch();
@@ -193,6 +296,29 @@ export function boot() {
   });
 
   // ---------------------------------------------------------------------------
+  const back = document.getElementById("return-story")!;
+  const landscape = (enabled:boolean) => {
+    chapters.open = false;
+    root.classList.toggle("landscape", enabled);
+    story.inert = enabled;
+    if (enabled) back.focus({preventScroll:true});
+    else chapters.querySelector("summary")?.focus({preventScroll:true});
+  };
+  document.getElementById("landscape")!.onclick = () => landscape(true);
+  back.onclick = () => landscape(false);
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape" && root.classList.contains("landscape")) landscape(false);
+  });
+  document.getElementById("scene")!.addEventListener("webglcontextlost", () => {
+    if (root.classList.contains("landscape")) landscape(false);
+  });
+  const language = document.querySelector<HTMLAnchorElement>("a[hreflang]")!;
+  language.addEventListener("click", () => {
+    language.search = reading ? "?view=read" : "";
+    language.hash = storyAnchor();
+  });
+  if (!reading) riverAudio(dialog, () => sAt(window.scrollY)/S.end);
+
   // layout changes (fonts, images, resize) move the anchors
   buildAnchors();
   onScroll();
@@ -202,6 +328,18 @@ export function boot() {
   }).observe(story);
   document.fonts?.ready.then(buildAnchors);
   window.addEventListener("load", buildAnchors);
+  const entry = document.getElementById(location.hash.slice(1));
+  if (entry && story.contains(entry)) {
+    const align = () => {
+      buildAnchors();
+      const y = entry.id === "top" ? 0 : clamp(sectionCenter(entry),0,maxScroll);
+      window.scrollTo(0,y);
+      if (lenis) lenis.scrollTo(y,{immediate:true});
+    };
+    align();
+    const initialY = window.scrollY;
+    document.fonts?.ready.then(() => { if (Math.abs(window.scrollY-initialY)<2) align(); });
+  }
 
   // ---------------------------------------------------------------------------
   // the 3D river
@@ -212,42 +350,86 @@ export function boot() {
     setTimeout(() => loader.remove(), 900);
   };
   const canvas = document.getElementById("scene") as HTMLCanvasElement;
-  if (!webglAvailable()) {
-    root.classList.add("no-webgl");
+  if (reading) {
     hideLoader();
     return;
   }
   const data = JSON.parse(document.getElementById("scene-data")!.textContent || "{}") as SceneData;
-  const failsafe = setTimeout(hideLoader, 12000);
-
   const onPick = (type: PickType, id: string) => {
+    if (root.classList.contains("landscape")) return;
     if (type === "pitch") return openPitch(id);
     const target =
       type === "company" ? `#job-${id}` : type === "project" ? `#project-${id}` : "#contacto";
     scrollToEl(document.querySelector(target));
   };
 
-  import("../scene/main")
+  const place = () => sAt(window.scrollY);
+  const query = new URLSearchParams(location.search);
+  const button = document.getElementById("start-river") as HTMLButtonElement;
+  let noStills = () => {};
+  const startRiver = () => {
+    const failsafe = setTimeout(hideLoader, 12000);
+    import("../scene/main")
     .then(({ startScene }) =>
       startScene({
         canvas,
         data,
-        getTargetS: () => sAt(window.scrollY),
+        getTargetS: place,
         onPick,
         onProgress: (p) => {
           if (bar) bar.style.transform = `scaleX(${p})`;
         },
       }),
     )
-    .then(() => {
+    .then((scene) => {
+      window.addEventListener("pagehide", e => { if (!e.persisted) scene.dispose(); });
       clearTimeout(failsafe);
       root.classList.add("scene-ready");
+      root.classList.remove("still");
+      button.hidden = true;
+      noStills();
       requestAnimationFrame(hideLoader);
+      if (tour) {
+        let start = performance.now();
+        const cancel = new AbortController();
+        const stop = () => cancel.abort();
+        for (const event of ["wheel","pointerdown","keydown","pagehide","visibilitychange"])
+          window.addEventListener(event, stop, {signal:cancel.signal, passive:true});
+        const step = (now:number) => {
+          if (cancel.signal.aborted) return;
+          const t = clamp((now-start)/60000,0,1);
+          window.scrollTo(0,maxScroll*(1-Math.abs(2*t-1)));
+          if (t < 1) requestAnimationFrame(step);
+          else { canvas.dataset.tour = "finished"; stop(); }
+        };
+        requestAnimationFrame(step);
+      }
     })
     .catch((err) => {
       console.error("[river] scene failed", err);
       clearTimeout(failsafe);
       root.classList.add("no-webgl");
+      button.hidden = true;
+      noStills = stills(place, false);
       hideLoader();
     });
+  };
+
+  // The river moves, weighs a megabyte and needs a GPU. Whoever saves data, asked for less motion
+  // or has no GPU gets pictures, and the choice.
+  let chosen = false;
+  try { chosen = localStorage.getItem("river-3d") === "on"; } catch { /* storage may be blocked */ }
+  if (chosen || query.has("riverStats") || query.has("riverTier") || !prefersStill()) return startRiver();
+  root.classList.add("still");
+  hideLoader();
+  const { connection } = navigator as Navigator & { connection?: { saveData?: boolean } };
+  noStills = stills(place, Boolean(connection?.saveData));
+  if (!device().gpu) return;
+  button.hidden = false;
+  button.addEventListener("click", () => {
+    try { localStorage.setItem("river-3d", "on"); } catch { /* it will ask again */ }
+    button.disabled = true;
+    button.textContent = button.dataset.wait!;
+    startRiver();
+  });
 }

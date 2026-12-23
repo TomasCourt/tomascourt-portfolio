@@ -3,6 +3,9 @@ import "@fontsource-variable/fraunces";
 import "@fontsource-variable/fraunces/wght-italic.css";
 import "@fontsource-variable/geist";
 import "../styles/global.css";
+import fraunces from "@fontsource-variable/fraunces/files/fraunces-latin-wght-normal.woff2?url";
+import frauncesItalic from "@fontsource-variable/fraunces/files/fraunces-latin-wght-italic.woff2?url";
+import geist from "@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url";
 import { profile, ui, type Lang } from "../content/site";
 
 interface Props {
@@ -41,6 +44,7 @@ const person = {
     <link rel="alternate" hreflang="x-default" href={new URL("/", site).href} />
     <meta name="theme-color" content="#1b2340" />
     <meta name="color-scheme" content="dark" />
+    {[fraunces, frauncesItalic, geist].map((href) => <link rel="preload" href={href} as="font" type="font/woff2" crossorigin />)}
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
     <meta property="og:type" content="website" />

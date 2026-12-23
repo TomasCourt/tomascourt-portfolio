@@ -5,9 +5,11 @@
   "private": true,
   "scripts": {
     "dev": "astro dev",
+    "build:cpp": "node scripts/build-cpp.mjs",
     "build": "astro build",
     "preview": "astro preview",
     "check": "astro check",
+    "test:river": "node scripts/river-check.mjs",
     "astro": "astro"
   },
   "dependencies": {
