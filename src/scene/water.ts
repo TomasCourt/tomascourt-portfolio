@@ -7,6 +7,7 @@ import {
   PlaneGeometry, Matrix4, Vector2,
   Color,
   Float32BufferAttribute,
+  Group,
   Mesh,
   ShaderMaterial,
   Vector3,
@@ -441,7 +442,7 @@ export function updateWaterMaterial(m: ShaderMaterial, a: Atmosphere, time: numb
 export const WATER_START = -16;
 const WATER_END = 3000;
 
-export function buildRiver(material: ShaderMaterial, quality: Quality): Mesh {
+export function buildRiver(material: ShaderMaterial, quality: Quality): Group {
   const stepS = quality === "low" ? 3.5 : 2.2;
   const across = 18;
   const rows = Math.ceil((WATER_END - WATER_START) / stepS) + 1;
@@ -501,15 +502,19 @@ export function buildRiver(material: ShaderMaterial, quality: Quality): Mesh {
       sea[i] = 0;
     }
   }
-  const index: number[] = [];
+  // The shader lets the bed show from 0.64 of the way to the bank, and at the spring head. What
+  // is certain to be opaque goes in its own mesh, drawn before the bed it hides.
+  const solid = (i: number) => edge[i] <= 0.63 && head[i] >= 0.35;
+  const strips = [{ index: [] as number[], rows: [0] }, { index: [] as number[], rows: [0] }];
   for (let r = 0; r < rows - 1; r++) {
     for (let c = 0; c < across; c++) {
       const a = r * (across + 1) + c;
       const b = a + 1;
       const d = a + across + 1;
       const e = d + 1;
-      index.push(a, b, d, b, e, d);
+      strips[[a, b, d, e].every(solid) ? 0 : 1].index.push(a, b, d, b, e, d);
     }
+    for (const strip of strips) strip.rows.push(strip.index.length);
   }
   const geo = new BufferGeometry();
   geo.setAttribute("position", new Float32BufferAttribute(pos, 3));
@@ -520,24 +525,50 @@ export function buildRiver(material: ShaderMaterial, quality: Quality): Mesh {
   geo.setAttribute("aCanyon", new Float32BufferAttribute(canyon, 1));
   geo.setAttribute("aHead", new Float32BufferAttribute(head, 1));
   geo.setAttribute("aSea", new Float32BufferAttribute(sea, 1));
-  geo.setIndex(index);
   geo.computeBoundingSphere();
-  const mesh = new Mesh(geo, material);
-  mesh.name = "river";
-  mesh.userData.stepS = stepS;
-  mesh.userData.strip = across*6;
-  mesh.matrixAutoUpdate = false;
-  return mesh;
+  const river = new Group();
+  river.name = "river";
+  river.userData.stepS = stepS;
+  strips.forEach(({ index, rows }, shallow) => {
+    const part = new BufferGeometry();
+    for (const [name, attribute] of Object.entries(geo.attributes)) part.setAttribute(name, attribute);
+    part.boundingSphere = geo.boundingSphere;
+    part.setIndex(index);
+    const mesh = new Mesh(part, shallow ? material : opaque(material));
+    mesh.name = shallow ? "river-banks" : "river-deep";
+    mesh.renderOrder = shallow ? -3 : 2;
+    mesh.userData.rows = rows;
+    mesh.matrixAutoUpdate = false;
+    river.add(mesh);
+  });
+  return river;
+}
+
+const solidWater = new WeakMap<ShaderMaterial, ShaderMaterial>();
+/** The same water without blending. It shares the uniforms. */
+function opaque(material: ShaderMaterial): ShaderMaterial {
+  let deep = solidWater.get(material);
+  if (!deep) {
+    deep = material.clone();
+    deep.uniforms = material.uniforms;
+    deep.transparent = false;
+    material.addEventListener("dispose", () => deep!.dispose());
+    solidWater.set(material, deep);
+  }
+  return deep;
 }
 
 // Rows are ordered along the river. Keep a margin for bends and camera setbacks,
 // capped within terrain residency (~1,470 m) so draw-range stays lean.
-export function waterRange(mesh: Mesh, s: number, fogFar: number) {
-  const { stepS, strip } = mesh.userData;
+export function waterRange(river: Group, s: number, fogFar: number) {
+  const { stepS } = river.userData;
   const ahead = Math.min(fogFar * 1.08 + 60, 1600);
-  const first = Math.max(0, Math.floor((s - 400 - WATER_START) / stepS)) * strip;
-  const end = Math.min(mesh.geometry.index!.count, Math.ceil((s + ahead - WATER_START) / stepS) * strip);
-  mesh.geometry.setDrawRange(first, end - first);
+  for (const mesh of river.children as Mesh[]) {
+    const rows = mesh.userData.rows as number[];
+    const row = (at: number) => rows[clamp(Math.floor((at - WATER_START) / stepS), 0, rows.length - 1)];
+    const first = row(s - 400);
+    mesh.geometry.setDrawRange(first, row(s + ahead + stepS) - first);
+  }
 }
 
 export function buildSea(material: ShaderMaterial, quality: Quality = "high"): Mesh {
@@ -561,8 +592,9 @@ export function buildSea(material: ShaderMaterial, quality: Quality = "high"): M
   geo.setAttribute("aCanyon", new Float32BufferAttribute(new Float32Array(n), 1));
   geo.setAttribute("aHead", new Float32BufferAttribute(head, 1));
   geo.setAttribute("aSea", new Float32BufferAttribute(sea, 1));
-  const mesh = new Mesh(geo, material);
+  const mesh = new Mesh(geo, opaque(material));
   mesh.name = "sea";
+  mesh.renderOrder = 2;
   mesh.matrixAutoUpdate = false;
   return mesh;
 }

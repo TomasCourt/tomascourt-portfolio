@@ -41,7 +41,7 @@ import { rng, smoothstep } from "./math";
 import { WATERFALLS, addZone, frameAt, halfWidth, heightAt, riverDepth, waterLevel } from "./river";
 import { wasmProp, type PropKey } from "./wasmAssets";
 import { loadAtlas } from "./assets";
-import { createScanMaterial, scanGeometry } from "./scanPack";
+import type { Planting } from "./flora";
 import { labelTexture, signTexture } from "./textures";
 import { paint, rockGeometry } from "./vegetation";
 import { WaterLights } from "./water";
@@ -374,40 +374,17 @@ export class Landmarks {
         this.group.add(mark);
       }
     }
-    if (this.cliffTransforms.length) {
-      const cliffs = new InstancedMesh(
-        scanGeometry("cliff_hero"),
-        createScanMaterial({ kind: "solid", tintWeight: 0.72, roughness: 0.94, normalScale: 0.95 }),
-        this.cliffTransforms.length,
-      );
-      cliffs.name = "cliffs-photogrammetry";
-      cliffs.castShadow = true;
-      cliffs.receiveShadow = true;
-      cliffs.layers.enable(1);
-      this.cliffTransforms.forEach(({ m, c }, idx) => {
-        cliffs.setMatrixAt(idx, m);
-        cliffs.setColorAt(idx, c);
-      });
-      cliffs.instanceMatrix.needsUpdate = true;
-      if (cliffs.instanceColor) cliffs.instanceColor.needsUpdate = true;
-      cliffs.computeBoundingSphere();
-      this.group.add(cliffs);
-    }
-    if (this.quayTransforms.length) {
-      const quays = new InstancedMesh(
-        scanGeometry("quay_boulder"),
-        createScanMaterial({ kind: "solid", tintWeight: 0.16, roughness: 0.82, normalScale: 0.85 }),
-        this.quayTransforms.length,
-      );
-      quays.name = "quays-photogrammetry";
-      quays.castShadow = true;
-      quays.receiveShadow = true;
-      quays.layers.enable(1);
-      this.quayTransforms.forEach((m, idx) => quays.setMatrixAt(idx, m));
-      quays.instanceMatrix.needsUpdate = true;
-      quays.computeBoundingSphere();
-      this.group.add(quays);
-    }
+  }
+
+  /** Boulders and crags placed by hand. They are drawn along with the ones that are scattered. */
+  crags(): Planting {
+    const list = (key: "cliff" | "quay", items: { m: Matrix4; c: Color }[]) => ({
+      key,
+      poses: new Float32Array(items.flatMap(({ m }) => m.elements)),
+      colors: new Float32Array(items.flatMap(({ c }) => c.toArray())),
+    });
+    const plain = new Color(0.78, 0.78, 0.78);
+    return [list("cliff", this.cliffTransforms), list("quay", this.quayTransforms.map((m) => ({ m, c: plain })))];
   }
 
   // -------------------------------------------------------------------------

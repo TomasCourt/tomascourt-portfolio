@@ -3,7 +3,7 @@
 // ocean-horizon atmospheric shimmer, and smooth 3-layer shaded Andean mountain silhouettes.
 // Reflected directly in planar water via layer 1.
 
-import { BackSide, Color, Mesh, ShaderMaterial, SphereGeometry, Vector3 } from "three";
+import { BackSide, Color, Mesh, ShaderMaterial, SphereGeometry, Vector3, NoBlending } from "three";
 import type { Atmosphere } from "./atmosphere";
 
 const vertex = /* glsl */ `
@@ -264,6 +264,10 @@ export function createSky() {
     fragmentShader: fragment,
     side: BackSide,
     depthWrite: false,
+    // In the transparent queue, though it blends nothing: it has to come after the river banks,
+    // or it would be painted, and paid for, under all the water.
+    transparent: true,
+    blending: NoBlending,
     uniforms: {
       uZenith: { value: new Color() },
       uHorizon: { value: new Color() },
@@ -279,7 +283,7 @@ export function createSky() {
   const mesh = new Mesh(new SphereGeometry(1000, 48, 24), material);
   mesh.name = "sky";
   mesh.frustumCulled = false;
-  mesh.renderOrder = 10;
+  mesh.renderOrder = -2;
   mesh.layers.enable(1); // Reflect sky directly in planar water
   return mesh;
 }

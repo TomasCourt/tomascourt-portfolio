@@ -8,6 +8,7 @@ import {
   NoColorSpace,
   SRGBColorSpace,
   type Texture,
+  type Vector3,
 } from "three";
 import { loadAtlas } from "./assets";
 import { S_MIN, terrainZones } from "./river";
@@ -17,36 +18,119 @@ export const TERRAIN_END = 3010;
 
 export type Quality = "high" | "low";
 
-export function terrainJobs(material: MeshStandardMaterial, quality: Quality) {
+/** One stretch, packed as it travels from the worker to the GPU: 32 bytes per vertex. */
+export interface TerrainArrays {
+  position: Float32Array;
+  normal: Int16Array;
+  color: Uint16Array;
+  biome: Uint8Array;
+  rows: number;
+}
+
+export function terrainJobs(quality: Quality) {
   syncZonesToWasm(terrainZones());
-  const jobs: { s: number; build: () => Mesh }[] = [];
+  const jobs: { s: number; build: () => TerrainArrays }[] = [];
   const stepS = quality === "low" ? 3.1 : 1.86;
   const rowsTotal = Math.ceil((TERRAIN_END - S_MIN) / stepS) + 1;
-  const rowsPerChunk = Math.round(260 / stepS);
+  const rowsPerChunk = Math.round(130 / stepS);
 
   for (let r0 = 0; r0 < rowsTotal - 1; r0 += rowsPerChunk) {
     const r1 = Math.min(rowsTotal - 1, r0 + rowsPerChunk);
-    const s = S_MIN + (r0 + r1) * stepS / 2;
-    jobs.push({ s, build: () => chunk(r0, r1, s) });
+    // The 0.01 keeps these apart from the centres of the planted stretches.
+    jobs.push({ s: S_MIN + (r0 + r1) * stepS / 2 + 0.01, build: () => pack(quality, r0, r1) });
   }
   return jobs;
+}
 
-  function chunk(r0: number, r1: number, center: number) {
-    const { position, color, normal, index, biome } = wasmTerrainChunk(quality, r0, r1);
-    const geo = new BufferGeometry();
-    geo.setAttribute("position", new BufferAttribute(position, 3));
-    geo.setAttribute("color", new BufferAttribute(color, 3));
-    geo.setIndex(new BufferAttribute(index, 1));
-    geo.setAttribute("normal", new BufferAttribute(normal, 3));
-    geo.setAttribute("aBiome", new BufferAttribute(biome, 3));
-    geo.computeBoundingSphere();
-    const mesh = new Mesh(geo, material);
-    mesh.matrixAutoUpdate = false;
-    mesh.receiveShadow = true;
-    mesh.layers.enable(1);
-    mesh.userData.s = center;
-    return mesh;
+function pack(quality: Quality, r0: number, r1: number): TerrainArrays {
+  const from = wasmTerrainChunk(quality, r0, r1);
+  const count = from.position.length / 3;
+  const normal = new Int16Array(count * 4), color = new Uint16Array(count * 4), biome = new Uint8Array(count * 4);
+  const unit = (v: number) => Math.min(1, Math.max(0, v));
+  for (let i = 0; i < count; i++) {
+    for (let k = 0; k < 3; k++) {
+      normal[i * 4 + k] = Math.round(from.normal[i * 3 + k] * 32767);
+      color[i * 4 + k] = Math.round(unit(from.color[i * 3 + k]) * 65535);
+      biome[i * 4 + k] = Math.round(unit(from.biome[i * 3 + k]) * 255);
+    }
+    color[i * 4 + 3] = 65535;
   }
+  return { position: from.position, normal, color, biome, rows: r1 - r0 + 1 };
+}
+
+export function terrainMesh(material: MeshStandardMaterial, { position, normal, color, biome, rows }: TerrainArrays, s: number) {
+  const geo = new BufferGeometry();
+  geo.setAttribute("position", new BufferAttribute(position, 3));
+  geo.setAttribute("normal", new BufferAttribute(normal, 4, true));
+  geo.setAttribute("color", new BufferAttribute(color, 4, true));
+  geo.setAttribute("aBiome", new BufferAttribute(biome, 4, true));
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+  const mesh = new Mesh(geo, material);
+  mesh.name = "terrain";
+  mesh.matrixAutoUpdate = false;
+  mesh.receiveShadow = true;
+  mesh.layers.enable(1);
+  mesh.renderOrder = 3; // after everything that may cover it: its shader is the dearest one
+  mesh.userData.s = s;
+  mesh.userData.steps = [1, 2, 4].map((step) => gridIndex(rows, position.length / 3 / rows, step));
+  geo.setIndex(mesh.userData.steps[0]);
+  return mesh;
+}
+
+const grids = new Map<string, BufferAttribute>();
+
+/**
+ * Triangles over every nth row and column. The first and last rows keep all their columns, so
+ * neighbours at different levels meet without cracks. Stretches of the same size share it.
+ */
+export function gridIndex(rows: number, cols: number, step: number): BufferAttribute {
+  const name = `${rows} ${cols} ${step}`;
+  const known = grids.get(name);
+  if (known) return known;
+  const every = (n: number) => {
+    const list = [];
+    for (let i = 0; i < n - 1; i += step) list.push(i);
+    return [...list, n - 1];
+  };
+  const R = every(rows), C = every(cols);
+  const index: number[] = [];
+  const at = (r: number, c: number) => r * cols + c;
+  for (let i = 0; i < R.length - 1; i++) {
+    for (let j = 0; j < C.length - 1; j++) {
+      const [r, below, c, right] = [R[i], R[i + 1], C[j], C[j + 1]];
+      const mid = (c + right) >> 1;
+      if (step > 1 && i === 0) {
+        for (let k = c; k < right; k++) index.push(at(r, k), at(r, k + 1), at(below, k < mid ? c : right));
+        index.push(at(r, mid), at(below, right), at(below, c));
+      } else if (step > 1 && i === R.length - 2) {
+        for (let k = c; k < right; k++) index.push(at(r, k < mid ? c : right), at(below, k + 1), at(below, k));
+        index.push(at(r, c), at(r, right), at(below, mid));
+      } else if ((i + j) % 2 === 0) {
+        index.push(at(r, c), at(r, right), at(below, c), at(r, right), at(below, right), at(below, c));
+      } else {
+        index.push(at(r, c), at(below, right), at(below, c), at(r, c), at(r, right), at(below, right));
+      }
+    }
+  }
+  const attribute = new BufferAttribute(rows * cols > 65535 ? new Uint32Array(index) : new Uint16Array(index), 1);
+  grids.set(name, attribute);
+  return attribute;
+}
+
+/** Metres from the camera to a stretch at which it drops to half and to a quarter of its rows. */
+const DETAIL = [[15, 150], [30, 240], [55, 360], [110, 560]];
+
+export function terrainDetail(mesh: Mesh, eye: Vector3, tier: number) {
+  const { steps, step = 0 } = mesh.userData as { steps: BufferAttribute[]; step?: number };
+  const d = mesh.geometry.boundingBox!.distanceToPoint(eye);
+  let next = 0;
+  for (const limit of DETAIL[tier]) if (d > limit) next++;
+  // Moving in and out of the limit must not flicker.
+  if (next < step && d > DETAIL[tier][step - 1] * 0.92) next = step;
+  if (next === step && mesh.geometry.index === steps[step]) return;
+  mesh.userData.step = next;
+  mesh.geometry.index = steps[next];
 }
 
 export function createTerrainMaterial() {

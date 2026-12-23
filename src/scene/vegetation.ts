@@ -1,32 +1,20 @@
-// Forests, orchards and boulders, scattered with a fixed seed and drawn as instanced meshes,
-// grouped by stretch of river so stretches out of view are culled.
+// Forests, orchards and ground cover: where they grow, and what each species looks like from
+// near and from far. flora.ts draws them.
 
 import {
   BufferAttribute,
   BufferGeometry,
-  CircleGeometry,
   Color,
   DoubleSide,
-  Group,
-  InstancedBufferAttribute,
-  InstancedMesh,
   MeshBasicMaterial,
   MeshStandardMaterial,
-  Vector3,
   type Texture,
 } from "three";
+import { plant, planted, type Batch, type FloraKey, type Planting, type Species, type Step } from "./flora";
 import { terrainZones } from "./river";
 import { createScanMaterial, scanGeometry } from "./scanPack";
 import type { Quality } from "./terrain";
-import {
-  syncZonesToWasm,
-  wasmScatter,
-  type ScatterKey,
-  type SpecimenKey,
-} from "./wasmAssets";
-
-const TREE_KEYS = new Set(["pines", "araucaria", "leafy", "poplar", "peumo"]);
-const isTree = (key: string) => TREE_KEYS.has(key);
+import { syncZonesToWasm, wasmScatter } from "./wasmAssets";
 
 // Matches 1:1 with Cycles orthographic tree renders in public/media/river-silhouettes.webp
 const SILHOUETTES: Record<string, { ortho: number; u0: number; v0: number; scale: number }> = {
@@ -100,48 +88,30 @@ export function paint(geo: BufferGeometry, hex: string) {
   return g;
 }
 
-type Key = ScatterKey;
-
-function nearDetailGeometry(key: SpecimenKey): BufferGeometry {
-  if (isTree(key)) return scanGeometry(`${key}_trunk`);
-  return scanGeometry(`${key}_near`);
-}
-
 export function rockGeometry() {
   return scanGeometry("rocks_far");
 }
 
-export type Grove = { key: Key; poses: Float32Array; colors: Float32Array }[];
 export const breeze = { value: 0 };
 
+/** A soft dark disc under each plant. The fragment shader fades it, so four triangles do. */
 function shadeGeometry(): BufferGeometry {
-  const g = new CircleGeometry(1, 16).rotateX(-Math.PI / 2);
-  const pos = g.attributes.position;
-  const col = new Float32Array(pos.count * 4);
-  for (let i = 0; i < pos.count; i++) {
-    const r = Math.hypot(pos.getX(i), pos.getZ(i));
-    col[i * 4] = 1;
-    col[i * 4 + 1] = 1;
-    col[i * 4 + 2] = 1;
-    col[i * 4 + 3] = Math.max(0, 1 - r);
-  }
-  g.setAttribute("color", new BufferAttribute(col, 4));
+  const r = 1 / Math.cos(Math.PI / 6);
+  const pos = Array.from({ length: 6 }, (_, i) => [r * Math.cos((i * Math.PI) / 3), 0, -r * Math.sin((i * Math.PI) / 3)]).flat();
+  const g = new BufferGeometry();
+  g.setAttribute("position", new BufferAttribute(new Float32Array(pos), 3));
+  g.setIndex([0, 1, 2, 0, 2, 3, 0, 3, 4, 0, 4, 5]);
   return g;
 }
 
-function shape(key: Key, far = false): BufferGeometry {
-  if (key === "shade") return shadeGeometry();
-  if (isTree(key)) return crossedTreeGeometry(key);
-  return scanGeometry(`${key}_${far ? "far" : "near"}`);
-}
-
-export function scatter(quality: Quality, sMin: number, sMax: number): Grove {
+export function scatter(quality: Quality, sMin: number, sMax: number): Planting {
   syncZonesToWasm(terrainZones());
   return wasmScatter(quality, sMin, sMax);
 }
 
 interface ForestMaterials {
   solid: MeshStandardMaterial;
+  cliff: MeshStandardMaterial;
   moving: MeshStandardMaterial;
   canopy: MeshStandardMaterial;
   card: MeshStandardMaterial;
@@ -150,11 +120,13 @@ interface ForestMaterials {
 let forest: ForestMaterials | undefined;
 
 /** One set for the whole river. Each stretch used to carry its own five copies. */
-export function forestMaterials(): ForestMaterials {
+export function forestMaterials(silhouettes?: Texture): ForestMaterials {
   if (forest) return forest;
-  const solid = createScanMaterial({ kind: "solid", roughness: 0.88, tintWeight: 0.24, normalScale: 0.85 });
+  const solid = createScanMaterial({ kind: "solid", planted: true, roughness: 0.88, tintWeight: 0.24, normalScale: 0.85 });
+  const cliff = createScanMaterial({ kind: "solid", planted: true, roughness: 0.94, tintWeight: 0.72, normalScale: 0.95 });
   const moving = createScanMaterial({
     kind: "foliage",
+    planted: true,
     wind: breeze,
     roughness: 0.86,
     tintWeight: 0.28,
@@ -163,6 +135,7 @@ export function forestMaterials(): ForestMaterials {
   });
   const canopy = createScanMaterial({
     kind: "canopy",
+    planted: true,
     wind: breeze,
     roughness: 0.86,
     tintWeight: 0.30,
@@ -174,6 +147,7 @@ export function forestMaterials(): ForestMaterials {
   const card = new MeshStandardMaterial({
     color: new Color(0xffffff),
     vertexColors: true,
+    map: silhouettes ?? null,
     side: DoubleSide,
     roughness: 0.92,
     metalness: 0.0,
@@ -260,11 +234,11 @@ export function forestMaterials(): ForestMaterials {
              reflectedLight.directDiffuse += diffuseColor.rgb * sssLight * vec3(0.14, 0.24, 0.03) * backSss * RECIPROCAL_PI;
            #endif`,
         );
+    planted(shader);
   };
 
   const shade = new MeshBasicMaterial({
     color: 0x18211b,
-    vertexColors: true,
     transparent: true,
     opacity: 0.24,
     depthWrite: false,
@@ -272,7 +246,17 @@ export function forestMaterials(): ForestMaterials {
     polygonOffsetFactor: -1,
     polygonOffsetUnits: -1,
   });
-  return (forest = { solid, moving, canopy, card, shade });
+  shade.customProgramCacheKey = () => "shade";
+  shade.onBeforeCompile = (shader) => {
+    shader.vertexShader = "varying vec2 vDisc;\n" + shader.vertexShader
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\n  vDisc = position.xz;")
+      // The tint is for the plant, not for its shade.
+      .replace("#include <color_vertex>", "#include <color_vertex>\n  vColor = vec4(1.0);");
+    shader.fragmentShader = "varying vec2 vDisc;\n" + shader.fragmentShader
+      .replace("#include <color_fragment>", "diffuseColor.a *= max(0.0, 1.0 - length(vDisc));");
+    planted(shader);
+  };
+  return (forest = { solid, cliff, moving, canopy, card, shade });
 }
 
 /** Call with the scene: the next one needs materials bound to its own textures. */
@@ -281,138 +265,37 @@ export function disposeForest() {
   forest = undefined;
 }
 
-export function makeGrove(data: Grove, center: number) {
-  const group = new Group();
-  group.name = "vegetation";
-  group.userData.s = center;
-  const { solid, moving, card, shade } = forestMaterials();
+const TREES = ["pines", "araucaria", "leafy", "poplar", "peumo"] as const;
 
-  for (const { key, poses, colors } of data) {
-    const small = ["shade", "grass", "rush", "shrub", "log"].includes(key);
-    const mat =
-      key === "shade" ? shade : key === "rocks" || key === "log" ? solid : isTree(key) ? card : moving;
-    const mesh = new InstancedMesh(shape(key), mat, poses.length / 16);
-    mesh.instanceMatrix.array.set(poses);
-    mesh.instanceColor = new InstancedBufferAttribute(colors, 3);
-    mesh.name = key;
-    mesh.userData.small = small;
-    mesh.userData.near = mesh.geometry;
-    mesh.userData.s = center;
-    mesh.computeBoundingSphere();
-    group.add(mesh);
-    if (key !== "shade") mesh.userData.source = { poses, colors };
-  }
-  return group;
+/** What each species looks like, by how many pixels tall it is on screen. */
+export function forestSpecies(silhouettes?: Texture): Record<FloraKey, Species> {
+  const { solid, cliff, moving, canopy, card, shade } = forestMaterials(silhouettes);
+  const steps = (material: typeof solid, ...list: [above: number, name: string][]): Step[] =>
+    list.map(([above, name]) => ({ above, parts: [{ geometry: scanGeometry(name), material }] }));
+  const casts = (name: string, from: number, material = solid) => ({ geometry: scanGeometry(name), material, from });
+  const trees = Object.fromEntries(TREES.map((key): [FloraKey, Species] => [key, {
+    steps: [
+      { above: 118, parts: [
+        { geometry: scanGeometry(`${key}_trunk`), material: solid },
+        { geometry: scanGeometry(`${key}_canopy`), material: canopy },
+      ] },
+      { above: 0, parts: [{ geometry: crossedTreeGeometry(key), material: card }] },
+    ],
+    cast: casts(`${key}_cast`, 1),
+  }])) as Record<(typeof TREES)[number], Species>;
+  return {
+    ...trees,
+    rocks: { steps: steps(solid, [130, "rocks_near"], [42, "rocks_far"], [0, "rocks_tiny"]), cast: casts("rocks_tiny", 2), shaded: true },
+    log: { steps: steps(solid, [80, "log_near"], [28, "log_far"], [0, "log_tiny"]), cast: casts("log_tiny", 2), shaded: true },
+    shrub: { steps: steps(moving, [150, "shrub_near"], [60, "shrub_far"], [0, "shrub_tiny"]), shaded: true },
+    grass: { steps: steps(moving, [120, "grass_near"], [44, "grass_far"], [0, "grass_tiny"]), shaded: true },
+    rush: { steps: steps(moving, [140, "rush_near"], [52, "rush_far"], [0, "rush_tiny"]), shaded: true },
+    shade: { steps: [{ above: 0, parts: [{ geometry: shadeGeometry(), material: shade }] }] },
+    cliff: { steps: steps(cliff, [250, "cliff_hero"], [80, "cliff_far"], [0, "cliff_tiny"]), cast: casts("cliff_far", 2, cliff), shaded: true, mirrored: true },
+    quay: { steps: steps(solid, [110, "quay_boulder"], [0, "quay_far"]), cast: casts("quay_far", 2), shaded: true, mirrored: true },
+  };
 }
 
-export type ForestMaps = { leaves?: Texture; ground?: Texture; silhouettes?: Texture };
-
-function detailSurface(m: InstancedMesh, near: InstancedMesh, maps: ForestMaps) {
-  if (isTree(m.name) && maps.leaves && !near.children.length) {
-    const fans = new InstancedMesh(scanGeometry(`${m.name}_canopy`), forestMaterials().canopy, 0);
-    fans.name = "leaves";
-    fans.castShadow = false;
-    fans.receiveShadow = false;
-    fans.boundingSphere = near.boundingSphere;
-    fans.instanceMatrix = near.instanceMatrix;
-    fans.instanceColor = near.instanceColor;
-    near.add(fans);
-  }
-}
-
-// Only repartition when the camera has moved appreciably. The broad bounding
-// sphere covers both levels, including reverse travel and direct chapter jumps.
-function splitNear(g: Group, m: InstancedMesh, eye: Vector3, tier: number, maps: ForestMaps) {
-  const meta = m.userData;
-  const { poses, colors } = meta.source as Grove[number];
-  const total = poses.length / 16;
-  const treeInst = isTree(m.name);
-  const range = treeInst
-    ? [45, 72, 105, 140][tier]
-    : [46, 62, 82, 100][tier] * (meta.small ? 0.62 : m.name === "rocks" ? 0.72 : 1);
-  let near: InstancedMesh | undefined = meta.detail;
-  let midCount = 0;
-  let nearCount = 0;
-  for (let i = 0; i < total; i++) {
-    const j = i * 16;
-    const dist2 = (poses[j + 12] - eye.x) ** 2 + (poses[j + 13] - eye.y) ** 2 + (poses[j + 14] - eye.z) ** 2;
-    const close = dist2 < range * range;
-    if (close && !near) {
-      const mat = isTree(m.name) ? forestMaterials().solid : m.material;
-      near = new InstancedMesh(nearDetailGeometry(m.name as SpecimenKey), mat, total);
-      near.instanceColor = new InstancedBufferAttribute(new Float32Array(colors.length), 3);
-      near.userData.isDetail = true;
-      near.userData.s = meta.s;
-      near.name = `${m.name}-close`;
-      near.boundingSphere = m.boundingSphere!.clone();
-      near.boundingSphere.radius += 5;
-      meta.detail = near;
-      g.add(near);
-    }
-    const dest = close ? near! : m;
-    const slot = close ? nearCount++ : midCount++;
-    const matrices = dest.instanceMatrix.array;
-    for (let k = 0; k < 16; k++) matrices[slot * 16 + k] = poses[j + k];
-    const tints = dest.instanceColor!.array;
-    for (let k = 0; k < 3; k++) tints[slot * 3 + k] = colors[i * 3 + k];
-  }
-  m.count = midCount;
-  m.instanceMatrix.needsUpdate = m.instanceColor!.needsUpdate = true;
-  if (near) {
-    if (nearCount) detailSurface(m, near, maps);
-    near.count = nearCount;
-    near.visible = nearCount > 0;
-    near.castShadow = treeInst ? tier >= 1 : tier >= 2;
-    near.receiveShadow = !treeInst;
-    if (near.children.length) {
-      const fans = near.children[0] as InstancedMesh;
-      fans.count = nearCount;
-      fans.castShadow = false;
-      fans.receiveShadow = false;
-    }
-    near.instanceMatrix.needsUpdate = near.instanceColor!.needsUpdate = true;
-  }
-}
-
-export function groveDetail(g: Group, s: number, tier: number, eye?: Vector3, maps: ForestMaps = {}) {
-  const { card, canopy } = forestMaterials();
-  for (const [mat, map] of [[card, maps.silhouettes], [canopy, maps.leaves]] as const) {
-    if (!map || mat.map === map) continue;
-    mat.map = map;
-    mat.needsUpdate = true;
-  }
-  const distance = Math.abs(s - g.userData.s);
-  const last: Vector3 | undefined = g.userData.eye;
-  const refresh =
-    eye &&
-    (distance < 540 || g.userData.wasNear) &&
-    (g.userData.leaves !== maps.leaves ||
-      g.userData.ground !== maps.ground ||
-      g.userData.silhouettes !== maps.silhouettes ||
-      !last ||
-      last.distanceToSquared(eye) > 36 ||
-      g.userData.tier !== tier);
-  if (refresh) {
-    (g.userData.eye ??= new Vector3()).copy(eye);
-    g.userData.leaves = maps.leaves;
-    g.userData.ground = maps.ground;
-    g.userData.silhouettes = maps.silhouettes;
-    g.userData.tier = tier;
-    g.userData.wasNear = distance < 540;
-  }
-  for (const child of g.children) {
-    const m = child as InstancedMesh;
-    if (m.userData.isDetail) continue;
-    if (refresh && m.userData.source) splitNear(g, m, eye, tier, maps);
-    m.visible = m.count > 0 && (!m.userData.small || distance < 300 + tier * 50);
-    m.castShadow = tier >= 2 && !m.userData.small && !isTree(m.name) && distance < 320;
-    if (m.userData.small) continue;
-    if (distance > 350 + tier * 85) {
-      m.geometry = m.userData.far ??= shape(m.name as Key, true);
-    } else m.geometry = m.userData.near;
-  }
-}
-
-export function buildVegetation(quality: Quality, start: number, end: number) {
-  return makeGrove(scatter(quality, start, end), (start + end) / 2);
+export function buildVegetation(quality: Quality, start: number, end: number): Batch {
+  return plant(scatter(quality, start, end));
 }

@@ -5,7 +5,7 @@ import { mkdtempSync, readFileSync, readdirSync, writeFileSync, rmSync } from "n
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import ts from "typescript";
-import { PerspectiveCamera, TextureLoader, Texture, Vector3 } from "three";
+import { Frustum, Matrix4, PerspectiveCamera, TextureLoader, Vector3 } from "three";
 
 const tmp = mkdtempSync(resolve(".river-check-"));
 try {
@@ -92,8 +92,9 @@ try {
   for (let t = 0; t <= 2000; t += 400) seen ??= frozen.sample(t, true);
   assert.equal(seen.p90, 400, "long freezes must be measured");
   const { milestones, experience, visibleProjects, pitches } = await get("site");
-  const { terrainJobs, createTerrainMaterial } = await get("terrain");
-  const { buildVegetation, scatter, groveDetail } = await get("vegetation");
+  const { terrainJobs, terrainMesh, terrainDetail, gridIndex, createTerrainMaterial } = await get("terrain");
+  const { buildVegetation, scatter, forestSpecies, disposeForest } = await get("vegetation");
+  const { Flora, plant, FLORA_KEYS } = await get("flora");
   const { S } = await get("layout");
   const { S_MIN, heightAt, terrainZones } = await get("river");
   const { initWasmAssets, SPECIMEN_KEYS, PROP_KEYS, wasmHeightAt, syncZonesToWasm, wasmProp } = await get("wasmAssets");
@@ -143,14 +144,29 @@ try {
     for (let s=0; s<=S.end; s+=4) {
       sampleAtmosphere(s,atmosphere);
       waterRange(river,s,atmosphere.fogFar);
-      const {start,count} = river.geometry.drawRange;
-      assert.ok(start>=0 && count>0 && start+count<=river.geometry.index.count && count%3===0);
-      maxRatio = Math.max(maxRatio,count/river.geometry.index.count);
+      let drawn = 0, whole = 0;
+      for (const { geometry } of river.children) {
+        const {start,count} = geometry.drawRange;
+        assert.ok(start>=0 && count>=0 && start+count<=geometry.index.count && count%3===0);
+        drawn += count;
+        whole += geometry.index.count;
+      }
+      assert.ok(drawn > 0);
+      maxRatio = Math.max(maxRatio,drawn/whole);
     }
     assert.ok(maxRatio<0.7);
     console.log(quality,"max river index use", (100*maxRatio).toFixed(1)+"%");
+    {
+      // Every quad is in one of the two strips, and the opaque one never reaches water that blends.
+      const [deep, banks] = river.children.map(m => m.geometry.index.array);
+      const { aEdge, aHead, position } = river.children[0].geometry.attributes;
+      const across = 18, rows = position.count / (across + 1);
+      assert.equal(deep.length + banks.length, (rows - 1) * across * 6);
+      assert.ok(deep.every(i => aEdge.array[i] < 0.64 && aHead.array[i] > 0.24), "opaque water where the bed should show");
+      assert.ok(deep.length > 0.3 * banks.length, "hardly any opaque water");
+    }
     const lamp = landmarks.pois.find(p => p.s === S.mouth).pos;
-    const jobs = terrainJobs(createTerrainMaterial(),quality);
+    const jobs = terrainJobs(quality);
     const groves = [];
     for (let a=S_MIN+30; a<2880; a+=420) groves.push([a,Math.min(2880,a+420)]);
     const centers = [...jobs.map(j=>j.s), ...groves.map(([a,b])=>(a+b)/2)];
@@ -163,52 +179,105 @@ try {
       assert.ok(waiting.delete(result.s));
       if (result.grove) {
         const band = groves.find(([a,b]) => (a+b)/2===result.s);
-        assert.deepEqual(result.grove,scatter(quality,...band));
+        assert.deepEqual(result.grove,buildVegetation(quality,...band));
       } else {
-        const g = jobs.find(j=>j.s===result.s).build().geometry;
-        assert.deepEqual(result.arrays,[g.attributes.position.array,g.attributes.color.array,g.attributes.normal.array,g.index.array,g.attributes.aBiome.array]);
+        assert.deepEqual(result.ground,jobs.find(j=>j.s===result.s).build());
       }
     };
     // The test shares the river module, so registerZones has already populated it.
     self.onmessage({data:{quality,groves,centers,zones:[]}});
     assert.ok(ended && !waiting.size);
     console.log(quality, centers.length, "transferred terrain and vegetation batches match");
-    for (const job of jobs) {
-      const mesh = job.build();
-      for (const attr of Object.values(mesh.geometry.attributes)) assert.ok(attr.array.every(Number.isFinite));
-    }
-    for (let s = S_MIN + 30; s < 2880; s += 420) {
-      const group = buildVegetation(quality, s, Math.min(s + 420, 2880));
-      for (const pos of [group.userData.s, group.userData.s+1300, group.userData.s]) {
-        groveDetail(group,pos,2);
-        for (const m of group.children) {
-          assert.ok(m.instanceMatrix.array.every(Number.isFinite));
-          if (pos === group.userData.s) assert.equal(m.geometry,m.userData.near);
-          else if (m.userData.small) assert.equal(m.visible,false);
-          else assert.equal(m.geometry,m.userData.far);
+    // Detail levels of the ground. Every inner edge is shared by two triangles and the outline
+    // keeps all its vertices, so there are no holes inside a stretch or between neighbours.
+    for (const [rows, cols] of [[71, 147], [43, 99], [24, 147], [6, 9]]) for (const step of [1, 2, 4]) {
+      const index = gridIndex(rows, cols, step).array, edges = new Map();
+      let area = 0;
+      for (let i = 0; i < index.length; i += 3) {
+        const t = [index[i], index[i + 1], index[i + 2]];
+        const [a, b, c] = t.map(v => [Math.floor(v / cols), v % cols]);
+        const twice = (b[1] - a[1]) * (c[0] - a[0]) - (c[1] - a[1]) * (b[0] - a[0]);
+        assert.ok(twice > 0, `flipped or empty triangle at ${rows}x${cols}/${step}`);
+        area += twice / 2;
+        for (let k = 0; k < 3; k++) {
+          const e = [t[k], t[(k + 1) % 3]].sort((x, y) => x - y).join();
+          edges.set(e, (edges.get(e) ?? 0) + 1);
         }
       }
+      assert.equal(area, (rows - 1) * (cols - 1));
+      const open = [...edges].filter(([, n]) => n === 1).map(([e]) => e.split(",").map(Number));
+      assert.ok([...edges.values()].every(n => n <= 2));
+      const across = open.filter(([a, b]) => Math.floor(a / cols) === Math.floor(b / cols));
+      assert.equal(across.length, 2 * (cols - 1), "the ends of a stretch must keep every column");
+      assert.ok(across.every(([a]) => a < cols || a >= (rows - 1) * cols));
     }
-    const { makeGrove } = await get("vegetation");
-    const maps = {ground:new Texture(),leaves:new Texture(),silhouettes:new Texture()};
-    for (const key of SPECIMEN_KEYS) {
-      const poses = new Float32Array([1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]);
-      const g = makeGrove([{key,poses,colors:new Float32Array([1,1,1])}],0);
-      for (const x of [0,600,0]) {
-        groveDetail(g,x,2,new Vector3(x,0,0),maps);
-        assert.equal(g.children.reduce((sum,m)=>sum+m.count,0),1,"duplicate instance "+key);
-        assert.equal(g.children[1].count,x?0:1);
-        g.traverse(m=>{
-          if (!m.geometry) return;
-          const geom=m.geometry;
-          for (const a of Object.values(geom.attributes)) assert.ok(a.array.every(Number.isFinite));
-          if (geom.index) assert.ok(geom.index.array.every(i=>i<geom.attributes.position.count));
-          else assert.equal(geom.attributes.position.count%3,0);
-          if (m.name==="leaves") assert.equal(m.count,g.children[1].count);
-        });
+    const terrainMaterial = createTerrainMaterial();
+    const chunks = jobs.map(job => terrainMesh(terrainMaterial, job.build(), job.s));
+    for (const { geometry } of chunks) {
+      for (const attr of Object.values(geometry.attributes)) assert.ok(attr.array.every(Number.isFinite));
+      const bytes = Object.values(geometry.attributes).reduce((sum, a) => sum + a.array.byteLength, 0);
+      assert.ok(bytes < 512 * 1024, `a stretch of ground uploads ${bytes} bytes at once`);
+    }
+    // Planting: nothing lost or repeated on the way to the texture.
+    const planted = groves.map(band => scatter(quality, ...band));
+    const batches = [...planted.map(plant), plant(landmarks.crags())];
+    planted.forEach((planting, g) => {
+      const { texels, cells } = batches[g];
+      const count = planting.reduce((sum, { poses }) => sum + poses.length / 16, 0);
+      assert.equal(texels.length, count * 16);
+      let next = 0;
+      for (let c = 0; c < cells.length; c += 8) {
+        assert.equal(cells[c + 5], next);
+        next += cells[c + 6];
+        const { key, poses } = planting.find(p => p.key === FLORA_KEYS[cells[c + 4]]);
+        for (let i = cells[c + 5]; i < next; i++) {
+          assert.ok(Math.hypot(texels[i * 16 + 3] - cells[c], texels[i * 16 + 7] - cells[c + 1], texels[i * 16 + 11] - cells[c + 2]) <= cells[c + 3] + 1e-3, "piece outside its cell " + key);
+          assert.ok(texels[i * 16 + 15] > 0);
+        }
+        assert.ok(poses.length);
       }
+      assert.equal(next, count);
+    });
+    const flora = new Flora(forestSpecies(), quality === "high" ? 23040 : 7680, true);
+    batches.forEach(batch => flora.add(batch));
+    assert.equal(flora.pieces, batches.reduce((sum, b) => sum + b.texels.length / 16, 0));
+    assert.ok(flora.pieces <= (quality === "high" ? 23040 : 7680), "the pose texture has to grow while loading");
+    {
+      // Triangles in view along the whole river, counted without a GPU.
+      const [aspect, height, tier, budget] = quality === "high" ? [16 / 10, 900, 2, 450000] : [390 / 844, 844, 1, 150000];
+      const camera = new PerspectiveCamera(aspect < 0.8 ? 68 : 55, aspect, 0.5, 7000);
+      const rig = new CameraRig(camera, landmarks.pois), view = new Frustum(), clip = new Matrix4();
+      let worst = 0, worstS = 0, moved = 0, passes = 0;
+      for (let s = 0; s <= S.end; s += 4) {
+        rig.jump(s);
+        rig.update(s, 1 / 60, 0, true);
+        flora.update(camera, height, tier);
+        view.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+        let triangles = 0;
+        for (const mesh of flora.group.children) {
+          if (!mesh.visible || mesh.name.endsWith("cast")) continue;
+          const { geometry } = mesh, n = geometry.instanceCount, { array, updateRanges } = geometry.attributes.aPiece;
+          assert.ok(n < array.length, `${mesh.name} runs out of room at s=${s}`);
+          assert.equal(new Set(array.subarray(0, n)).size, n, "a piece is drawn twice");
+          triangles += n * geometry.index.count / 3;
+          moved += updateRanges.reduce((sum, r) => sum + r.count * 4, 0);
+        }
+        passes++;
+        for (const chunk of chunks) {
+          if (Math.abs(chunk.userData.s - s) > 1470 || !view.intersectsBox(chunk.geometry.boundingBox)) continue;
+          terrainDetail(chunk, camera.position, tier);
+          triangles += chunk.geometry.index.count / 3;
+        }
+        triangles += river.children.reduce((sum, { geometry }) => sum + geometry.drawRange.count / 3, 0);
+        if (s > 1950) triangles += sea.geometry.index.count / 3;
+        if (triangles > worst) { worst = triangles; worstS = s; }
+      }
+      assert.ok(worst < budget, `${Math.round(worst / 1000)}k triangles at s=${worstS}, over ${budget / 1000}k`);
+      console.log(quality, "at most", Math.round(worst / 1000) + "k triangles, at s=" + worstS, "· lists upload", Math.round(moved / passes / 1024 * 10) / 10, "KB per pass");
     }
-    console.log(quality, SPECIMEN_KEYS.length, "C++/Wasm specimens passed near/far/near");
+    flora.dispose();
+    disposeForest();
+    console.log(quality, SPECIMEN_KEYS.length, "species planted, culled and detailed");
     for (const key of PROP_KEYS) {
       const { geometry: geom, windows } = wasmProp(key, 0, 0, false);
       for (const a of Object.values(geom.attributes)) assert.ok(a.array.every(Number.isFinite), "non-finite prop " + key);

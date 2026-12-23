@@ -7,6 +7,8 @@ import {
   Fog,
   HemisphereLight,
   PerspectiveCamera,
+  Frustum,
+  Matrix4,
   Raycaster,
   Scene,
   SRGBColorSpace,
@@ -23,6 +25,7 @@ import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js"
 import { atlasesReady, loadAtlas } from "./assets";
 import { createAtmosphere, sampleAtmosphere } from "./atmosphere";
 import { CameraRig } from "./camera";
+import { Flora, plant, type Batch } from "./flora";
 import { FrameClock } from "./frameClock";
 import { GlowField } from "./glow";
 import { createIBL } from "./ibl";
@@ -30,12 +33,12 @@ import { Landmarks, lighthouseV, registerZones, type PickType, type SceneData } 
 import { smoothstep } from "./math";
 import { Particles } from "./particles";
 import { Governor, GpuTimer, rememberedTier, rememberTier } from "./quality";
-import { disposeSharedScanTextures, ensureScanTextures, scanGeometry } from "./scanPack";
+import { disposeSharedScanTextures, ensureScanTextures } from "./scanPack";
 import { createSky, updateSky } from "./sky";
-import { textureTerrain, terrainJobs, createTerrainMaterial, type Quality } from "./terrain";
+import { textureTerrain, terrainDetail, terrainJobs, terrainMesh, createTerrainMaterial, type Quality } from "./terrain";
 import { S_MIN, terrainZones, frameAt, waterLevel } from "./river";
 import { fontsReady } from "./textures";
-import { type ForestMaps, buildVegetation, makeGrove, groveDetail, breeze, disposeForest, forestMaterials } from "./vegetation";
+import { buildVegetation, breeze, disposeForest, forestSpecies } from "./vegetation";
 import { initWasmAssets } from "./wasmAssets";
 import { waterRange, buildRiver, buildSea, createWaterMaterial, updateWaterMaterial, WaterLights } from "./water";
 
@@ -137,25 +140,38 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const invalidate = () => { invalid = true; };
   const terrainMaterial = createTerrainMaterial();
   const { ground: soil, pbr: soilPbr } = textureTerrain(terrainMaterial, invalidate);
-  const scanTex = ensureScanTextures(invalidate);
+  ensureScanTextures(invalidate);
   const silhouettes = loadAtlas("/media/river-silhouettes.webp", SRGBColorSpace, 4, invalidate);
-  // On the materials from the start. Adding a map later means another shader.
-  const maps: ForestMaps = { ground: soil, leaves: scanTex.leaves, silhouettes };
   await initWasmAssets();
   registerZones(data);
   const ground = new Group();
   scene.add(ground);
-  const queue: { s: number; build: () => Mesh | Group }[] = terrainJobs(terrainMaterial, quality);
+  // Materials get their maps from the start. Adding one later means another shader.
+  const flora = new Flora(forestSpecies(silhouettes), mobile ? 7680 : 23040, !mobile);
+  scene.add(flora.group);
+  const queue: { s: number; add: () => void }[] = terrainJobs(quality).map(({ s, build }) => ({
+    s, add: () => addGround(terrainMesh(terrainMaterial, build(), s)),
+  }));
   let worker: Worker | undefined;
   let workerTimeout = 0;
   const groves: [number,number][] = [];
+  let ready = false;
   const pending = new Set<number>();
   let shadowS = -Infinity;
-  const addGround = (chunk: Mesh | Group, s: number) => {
-    ground.add(chunk);
+  const redraw = (s: number) => {
     invalid = true;
     // Only stretches inside the shadow box change the shadows.
     if (Math.abs(s - rig.s) < 420) shadowS = -Infinity;
+  };
+  const fresh: Mesh[] = [];
+  const addGround = (chunk: Mesh) => {
+    ground.add(chunk);
+    fresh.push(chunk);
+    if (ready) redraw(chunk.userData.s);
+  };
+  const addGrove = (batch: Batch, s: number) => {
+    flora.add(batch);
+    if (ready) redraw(s);
   };
   const stopWorker = () => {
     clearTimeout(workerTimeout);
@@ -174,29 +190,13 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       worker.onerror = stopWorker;
       worker.onmessage = ({ data }) => {
         if (!data) return stopWorker();
-        const { s, arrays } = data;
+        const { s } = data;
         if (!pending.delete(s)) return;
         const index = queue.findIndex(j => j.s === s);
         if (index < 0) return;
-        if (data.grove) {
-          queue.splice(index, 1);
-          addGround(makeGrove(data.grove,s), s);
-          return;
-        }
-        const g = new BufferGeometry();
-        for (const [i, name] of ["position", "color", "normal"].entries()) {
-          g.setAttribute(name, new BufferAttribute(arrays[i], 3));
-        }
-        g.setIndex(new BufferAttribute(arrays[3], 1));
-        g.setAttribute("aBiome",new BufferAttribute(arrays[4],3));
-        g.computeBoundingSphere();
-        const mesh = new Mesh(g, terrainMaterial);
-        mesh.matrixAutoUpdate = false;
-        mesh.receiveShadow = true;
-        mesh.layers.enable(1); // the water mirrors it, like the stretches built here
-        mesh.userData.s = s;
         queue.splice(index, 1);
-        addGround(mesh, s);
+        if (data.grove) addGrove(data.grove, s);
+        else addGround(terrainMesh(terrainMaterial, data.ground, s));
       };
       workerTimeout = window.setTimeout(stopWorker, 12000);
       worker.postMessage({ centers, groves, quality, zones: terrainZones() });
@@ -207,7 +207,8 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   for (let start = S_MIN + 30; start < 2880; start += 420) {
     const end = Math.min(2880, start + 420);
     groves.push([start,end]);
-    queue.push({ s: (start + end) / 2, build: () => buildVegetation(quality, start, end) });
+    const s = (start + end) / 2;
+    queue.push({ s, add: () => addGrove(buildVegetation(quality, start, end), s) });
   }
   function prepare(s: number, initial = false) {
     queue.sort((a, b) => Math.abs(b.s - s) - Math.abs(a.s - s));
@@ -218,12 +219,9 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       if (pending.has(job.s) && distance > 540) continue;
       pending.delete(job.s);
       queue.splice(i, 1);
-      if (initial) ground.add(job.build());
-      else {
-        // One per frame. A stretch takes tens of milliseconds and there is always another frame.
-        addGround(job.build(), job.s);
-        break;
-      }
+      job.add();
+      // One per frame. A stretch takes tens of milliseconds and there is always another frame.
+      if (!initial) break;
     }
   }
   progress(0.1);
@@ -244,6 +242,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const lights = new WaterLights();
   const landmarks = new Landmarks(data, glow, lights, quality, invalidate);
   scene.add(landmarks.group);
+  flora.add(plant(landmarks.crags()));
   landmarks.group.traverse(o => {
     if (o instanceof Mesh && !o.material.transparent && !(o instanceof InstancedMesh)) {
       o.layers.enable(1);
@@ -378,7 +377,6 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   let last = performance.now();
   let time = 0;
   let changed = -Infinity, previous = NaN;
-  let ready = false;
   const clock = new FrameClock();
   let lost = false;
   const onLoss = (event: Event) => {
@@ -443,6 +441,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   }
   renderer.info.autoReset = false;
   const buffer = new Vector2();
+  const view = new Frustum(), clip = new Matrix4();
   window.addEventListener("resize", invalidate);
   let watching = false;
   // One loop, whoever asks for it: returning to the tab while the scene was still compiling
@@ -493,17 +492,23 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     renderer.info.reset();
     rig.update(target, dt, time, reduced);
     if (ready && queue.length) prepare(rig.s);
-    // Fog hides the boundaries of these coarse visibility bands.
     breeze.value = time;
-    for (let i = ground.children.length - 1; i >= 0; i--) {
-      const chunk = ground.children[i];
-      const center = chunk.userData.s ?? chunk.children[0]?.userData.s;
-      const distance = Math.abs(center - rig.s);
-      const show = distance < 1470;
-      // Hidden, not released. Rebuilding a stretch on the way back cost up to 58 ms, and the
-      // buffers of the whole river take less memory than one of its atlases.
-      chunk.visible = show;
-      if (show && chunk.name === "vegetation") groveDetail(chunk as Group,rig.s,tier,camera.position,maps);
+    flora.update(camera, renderer.getDrawingBufferSize(buffer).y, tier);
+    view.setFromProjectionMatrix(clip.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+    for (const chunk of ground.children as Mesh[]) {
+      // Hidden, not released: the buffers of the whole river take less memory than one atlas.
+      // Fog hides where the last one ends. The mirror looks up and needs all that are near.
+      chunk.visible = Math.abs(chunk.userData.s - rig.s) < 1470
+        && (tier >= 3 || view.intersectsBox(chunk.geometry.boundingBox!));
+      if (chunk.visible) terrainDetail(chunk, camera.position, tier);
+    }
+    // Uploads a new stretch as soon as it arrives, one per frame, and not on the frame in which
+    // it comes into view.
+    const next = fresh.pop();
+    if (next) {
+      next.visible = true;
+      next.frustumCulled = false;
+      if (fresh.length) invalid = true;
     }
     sea.visible = rig.s > 1950;
     sampleAtmosphere(rig.s, atmo);
@@ -533,6 +538,12 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       renderer.shadowMap.needsUpdate = true;
     }
     key.position.copy(key.target.position).addScaledVector(atmo.lightDir,400);
+    if (renderer.shadowMap.needsUpdate) {
+      key.updateMatrixWorld();
+      key.target.updateMatrixWorld();
+      key.shadow.updateMatrices(key);
+      flora.cast(key.shadow.getFrustum(), tier);
+    }
     hemi.color.copy(atmo.hemiSky);
     hemi.groundColor.copy(atmo.hemiGround);
     hemi.intensity = atmo.hemiI;
@@ -587,6 +598,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     if (bloom) bloom.strength = 0.22 + 0.14 * atmo.lamps + 0.08 * atmo.night;
     if (gradePass) gradePass.uniforms.uTime.value = reduced ? 0 : time;
 
+    if (next) next.frustumCulled = true;
     if (hoverDirty && lastEvent) {
       hoverDirty = false;
       const over = lastEvent.target === canvas && pickAt(lastEvent.clientX, lastEvent.clientY);
@@ -667,7 +679,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   function shadowCasters() {
     const group = new Group();
     const shape = new PlaneGeometry(0.01, 0.01);
-    const kinds = [FrontSide, DoubleSide].flatMap(side => [null, maps.ground ?? null].map(map =>
+    const kinds = [FrontSide, DoubleSide].flatMap(side => [null, soil ?? null].map(map =>
       new MeshBasicMaterial({ side, map })));
     for (const material of [...kinds, kinds[0]]) {
       for (const mesh of [new InstancedMesh(shape, material, 1), new Mesh(shape, material)]) {
@@ -689,24 +701,12 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     sampleAtmosphere(rig.s, atmo);
     ibl.update(scene, rig.s, atmo, hemi);
     if (canBloom) initBloom();
-    // Things that only exist further down: the canopy of a tree seen up close, a playing screen.
+    // Something that only exists further down: a playing screen.
     const spare = new Group();
-    const { canopy, solid } = forestMaterials();
-    for (const [geometry, material] of [[scanGeometry("pines_canopy"), canopy], [scanGeometry("pines_trunk"), solid]] as const) {
-      const tree = new InstancedMesh(geometry, material, 1);
-      tree.setColorAt(0, atmo.fog);
-      tree.castShadow = material === solid;
-      tree.receiveShadow = true;
-      spare.add(tree);
-    }
     const playing = new VideoTexture(document.createElement("video"));
     playing.colorSpace = SRGBColorSpace;
     spare.add(new Mesh(new PlaneGeometry(), new MeshBasicMaterial({ map: playing, toneMapped: false })));
     scene.add(spare);
-    for (const chunk of ground.children) {
-      if (chunk.name === "vegetation") groveDetail(chunk as Group, rig.s, tier, camera.position, maps);
-    }
-
     const shown = new Map<Object3D, boolean>();
     const culled: Object3D[] = [];
     const drawn = new Map<BufferGeometry, { start: number; count: number }>();
@@ -716,8 +716,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       o.visible = true;
       if (o.frustumCulled) culled.push(o);
       o.frustumCulled = false;
-      // One triangle each. The whole buffer is uploaded anyway, and the whole forest at once
-      // would be three hundred million of them.
+      // One triangle each. The whole buffer is uploaded anyway.
       const { geometry } = o as Mesh;
       if (geometry?.isBufferGeometry && !drawn.has(geometry)) {
         drawn.set(geometry, { ...geometry.drawRange });
@@ -751,6 +750,8 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     for (const o of culled) o.frustumCulled = true;
     // Kept, hidden, so that its shaders are not freed.
     spare.visible = false;
+    fresh.length = 0; // the stretches built so far have just been uploaded
+    flora.invalidate();
   }
 
   // dev only: lets a test read the camera from the console
@@ -780,13 +781,12 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       panel?.remove();
       observers.forEach(observer => observer.disconnect());
       landmarks.dispose();
+      flora.dispose();
       const materials = new Set<Material>();
       const textures = new Set<Texture>();
       scene.traverse(obj => {
         const mesh = obj as Mesh;
         mesh.geometry?.dispose();
-        mesh.userData.near?.dispose();
-        mesh.userData.far?.dispose();
         if ("isInstancedMesh" in obj && "dispose" in obj && typeof obj.dispose === "function") obj.dispose();
         if (mesh.material) for (const m of [mesh.material].flat()) materials.add(m);
       });

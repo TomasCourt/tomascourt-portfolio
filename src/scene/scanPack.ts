@@ -12,6 +12,7 @@ import {
   type Texture,
 } from "three";
 import { asset, loadAtlas } from "./assets";
+import { planted } from "./flora";
 
 export interface ScanTextures {
   scans?: Texture;
@@ -180,6 +181,8 @@ export function disposeSharedScanTextures(): void {
 
 export interface ScanMaterialOptions {
   kind: "solid" | "foliage" | "canopy";
+  /** Drawn by flora.ts, which keeps the poses in a texture. */
+  planted?: boolean;
   wind?: { value: number };
   tintWeight?: number;
   roughness?: number;
@@ -216,7 +219,7 @@ export function createScanMaterial(opts: ScanMaterialOptions): MeshStandardMater
 
   // Three keys programs on the source of onBeforeCompile, which is the same text for every kind.
   // Without this, canopies were drawn with whichever foliage program compiled first.
-  mat.customProgramCacheKey = () => `scan:${opts.kind}:${opts.wind ? "wind" : "still"}`;
+  mat.customProgramCacheKey = () => `scan:${opts.kind}:${opts.wind ? "wind" : "still"}:${opts.planted ? "planted" : "alone"}`;
   mat.onBeforeCompile = (shader) => {
     if (!isCanopy) shader.uniforms.uScanPbr = { value: tex.scansPbr };
     // Uniforms, not constants: rocks, cliffs and quays share one program.
@@ -353,6 +356,7 @@ export function createScanMaterial(opts: ScanMaterialOptions): MeshStandardMater
       );
     }
     shader.fragmentShader = fs;
+    if (opts.planted) planted(shader);
   };
   return mat;
 }
