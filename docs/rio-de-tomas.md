@@ -11,10 +11,10 @@ El río es la identidad del sitio. Conservar su recorrido, los textos en ambos i
 ## Qué contiene esta rama
 
 - El relato, las fotos, los enlaces y el CV viven en HTML. La cámara acompaña el desplazamiento. El índice ofrece los ocho capítulos, lectura sin 3D, sonido opcional y vista de paisaje. El audio se sintetiza al activarlo y se suspende durante los pitches y al ocultar la página.
-- Hay dos portadas WebP, una por orientación. La escena prepara primero la zona de entrada. Un worker genera tramos de terreno y vegetación. Si falla o el visitante salta de capítulo, el hilo principal puede completar el trabajo, un tramo por cuadro. Antes de levantar la portada se compilan todos los shaders y se suben todos los búferes (`warmUp` en `main.ts`).
+- Hay dos portadas WebP, una por orientación, y cuatro vistas fijas del río (`still-*.webp`) para quien pide menos movimiento, ahorra datos o no tiene GPU. En ese caso no se descarga nada de 3D hasta pulsar «Ver el río en 3D», y la elección se recuerda (`river-3d`). La escena prepara primero la zona de entrada. Un worker genera tramos de terreno y vegetación. Si falla o el visitante salta de capítulo, el hilo principal puede completar el trabajo, un tramo por cuadro. Antes de levantar la portada se compilan todos los shaders y se suben todos los búferes (`warmUp` en `main.ts`).
 - El agua combina normales en movimiento, espuma, estela, rompientes y oleaje. Los perfiles superiores añaden reflejos selectivos de objetos y sombras locales. El resplandor nocturno se activa según la luz y las capacidades del equipo. El mar abierto se funde con el color del cielo en el horizonte (`SKYLINE` en `sky.ts`), y el sol y la luna iluminan el agua por separado.
-- El bosque usa diez modelos de Blender (`scripts/forest.py` → `src/scene/treePack.ts`) distribuidos en formato de bosque de galería ribereño, junto con un atlas de siluetas botánicas 1:1 (`scripts/render_silhouettes.py` → `public/media/river-silhouettes.webp`, 6 triángulos cruzados por árbol distante en lugar de geometrías plásticas). Además, `scripts/props.py` → `src/scene/propPack.ts` genera en Blender 5.2.1 veinticuatro modelos propios (tres tipologías de vivienda vernácula con ventanales reflectantes/iluminados por ciclo solar, ocho emblemas de mayor porte para los faroles de proyectos, cinco estaciones de experiencia autocontenidas, hitos de quebrada, bancas y proyector de cine, farero, cóndor y gaviotas) fusionados en la malla estática de cada parada para no sumar llamadas de dibujado. La vegetación próxima incorpora hojas con recorte alfa y anclaje proporcional a la pendiente. El suelo combina hierba mediterránea esclerófila, granito, grava y tierra; las construcciones y muelles añaden el atlas artesanal `public/media/river-craft.webp` generado con Nano Banana y optimizado a WebP.
-- Hay cuatro niveles de calidad. El nivel fija la resolución interna, las sombras y el detalle. Baja tras dos ventanas lentas de casi un segundo, sube solo en reposo y con holgura comprobada, y deja de intentar un nivel que falló dos veces (`quality.ts`). El último nivel estable se recuerda por equipo en `localStorage` (`river-quality-v4`). En reposo se dibuja uno de cada N refrescos de la pantalla, entre 25 y 37 fps. Con movimiento reducido se dibuja bajo demanda. Los tramos lejanos se ocultan y conservan sus búferes (19 MB en total); los videos sí se liberan al alejarse.
+- Todo lo sembrado son catorce modelos hechos por reglas en Blender (`blender/assets/`): araucaria, pino, álamo, peumo, quillay, matorral, chagual, coirón, junco, tres rocas, tronco, muro de muelle, risco y el roquerío del faro. El follaje es geometría sólida y el color va en los vértices, sin hojas transparentes ni atlas de vegetación. Cada árbol tiene dos variantes y cuatro niveles de detalle. Las construcciones salen del motor C++ y cada pieza lleva el material de que está hecha (`Craft`: madera, estuco, piedra, teja).
+- Hay cuatro niveles de calidad. El nivel fija la resolución interna, las sombras y el detalle. Baja tras dos ventanas lentas de casi un segundo, sube solo en reposo y con holgura comprobada, y deja de intentar un nivel que falló dos veces (`quality.ts`). El último nivel estable se recuerda por equipo en `localStorage` (`river-quality-v5`). En la primera visita, `probe` dibuja hasta 30 cuadros bajo la portada y elige el nivel midiendo la GPU. En reposo se dibuja uno de cada N refrescos de la pantalla, entre 25 y 37 fps. Con movimiento reducido se dibuja bajo demanda. Los tramos lejanos se ocultan y conservan sus búferes (19 MB en total); los videos sí se liberan al alejarse.
 
 ## Cómo ejecutarlo y revisarlo
 
@@ -42,6 +42,7 @@ npm run preview
 | Menú → Solo paisaje | Oculta el relato. Escape o Volver al relato lo restauran. |
 | Menú → Sonido del río | Arranca solo por acción del visitante. Probar silencio durante el video y reanudación al cerrarlo. |
 | `/?riverStats` | Panel local y JSON en `document.querySelector('#scene').dataset.stats`. Las duraciones se expresan en ms. |
+| `/?riverTier=0` a `3` | Fija un nivel de calidad y salta las vistas fijas. |
 | `/?riverStats&riverTour` | Ida y vuelta en 60 segundos. Esperar el resumen final. La interacción cancela el recorrido y el movimiento reducido lo desactiva. |
 
 Para revisar la auditoría original, abrir **docs/recorrido/index.html** directamente en el navegador después de clonar la rama. GitHub muestra el código del HTML. El archivo lleva las imágenes incrustadas y funciona sin servidor. Usar el selector de parada, las flechas o el deslizador. El aro marca la proyección del punto de interés. El rojo indica que el centro queda fuera. Esta referencia es estática y queda fuera de la publicación de Astro.
@@ -60,8 +61,10 @@ Para revisar la auditoría original, abrir **docs/recorrido/index.html** directa
 | `src/scripts/fold.js` | Pliega los detalles en pantallas angostas. Va incrustado en el HTML para correr antes del primer pintado. |
 | `flora.ts` en `src/scene/` | Dibuja todo lo sembrado: poses en una textura, celdas de 24 m, nivel de detalle por altura en píxeles y pasada de sombra propia. |
 | `noise.ts`, `post.ts` en `src/scene/` | Ruido horneado una vez en la GPU, y una sola pasada final con resplandor, color y grano. |
-| `src/scene/conifers.ts`, `blender/assets/conifers.py` | Araucarias y pinos modelados por reglas en Blender: dos variantes por especie y tres niveles de detalle, en `public/media/river-conifers.bin`. |
-| `scripts/lod_scans.mjs` | Agrega a `river-scans.bin` las mallas livianas. Se corre después de `bake_fab_scans.py`. |
+| `nature.ts`, `vegetation.ts` en `src/scene/` | Lee `river-nature.bin` y `river-headland.bin`, define los materiales de plantas y piedras, y dice qué especie va en cada nivel de detalle. |
+| `blender/assets/` | `kit.py` (herramientas), `plants.py`, `stones.py`, `nature.py` (reparto, presupuestos y exportación) y `water.py` (ondas del agua). |
+| `device.ts`, `src/scripts/stills.ts` en `src/` | Qué equipo es, cuándo se prefieren las vistas fijas y cuál toca en cada capítulo. |
+| `look.ts`, `ibl.ts` en `src/scene/` | Curva de color final y luz ambiental por capítulo. |
 | `terrain.ts`, `terrain.worker.ts`, `vegetation.ts`, `wasmAssets.ts` en `src/scene/` | Mallas de terreno, dispersión ribereña, transferencia de atributos y puente con `public/wasm/river_assets.wasm`. |
 | `cpp/include/*.hpp`, `cpp/src/*.cpp`, `scripts/build-cpp.mjs` | Motor geométrico C++20 compilado a WebAssembly (`wasm32-wasi`): matemática exacta del río, botánica, arquitectura vernácula paramétrica, normales por ángulo de pliegue y oclusión ambiental (AO). |
 | `water.ts`, `sky.ts`, `atmosphere.ts`, `glow.ts`, `particles.ts` en `src/scene/` | Materiales, luz, clima, partículas y evolución de la hora del día. |
@@ -70,27 +73,21 @@ Al añadir una parada, revisar el orden en el contenido y el anclaje `data-s` en
 
 ### Reproducir los modelos
 
-Blender 5.2.1 se usó para generar la biblioteca. El sitio consume el archivo ya empaquetado. Para editar los modelos, modificar `scripts/forest.py` y ejecutar desde la raíz con Blender en el PATH.
+El sitio consume archivos ya empaquetados. Para editar un modelo, cambiar su regla en `blender/assets/` y ejecutar desde la raíz. Las semillas son fijas: dos corridas dan el mismo archivo. `nature.py` falla si un modelo pasa su presupuesto de triángulos (`CAST`). Con una ruta al final, además hace una lámina.
 
 ```sh
-blender --background --factory-startup --python-exit-code 1 --python scripts/forest.py
-blender --background --factory-startup --python-exit-code 1 --python scripts/render_silhouettes.py
-blender --background --factory-startup --python-exit-code 1 --python scripts/props.py
+blender --background --python blender/assets/nature.py -- /tmp/modelos.png   # river-nature.bin y river-headland.bin
+blender --background --python blender/assets/water.py                        # river-water.webp
+node scripts/small-atlases.mjs                                               # copias a media resolución de los atlas
+npm run build:cpp                                                            # construcciones, terreno y siembra
 npm run test:river
 ```
 
-El script `forest.py` sobrescribe `src/scene/treePack.ts`, `render_silhouettes.py` genera el atlas alfa `public/media/river-silhouettes.webp` (1024×1024 px), y `props.py` sobrescribe `src/scene/propPack.ts`. Revisar el diff y versionar juntos cada generador y su salida. Para obtener además la escena editable y las dos láminas de estudio, añadir `-- --studio` al comando de `forest.py`. Escribe `Bosque.blend`, `Bosque.png` y `Ribera.png` en el directorio padre del repositorio, por lo que conviene comprobar antes si ya existen. La escena muestra los modelos base. El follaje con transparencia y los materiales de terreno se aplican en Three.js.
+El roquerío del faro se modela sobre el terreno exacto del sitio. Si cambia el relieve entre `s` 2650 y 2850, correr antes `node scripts/headland.mjs`, que escribe `blender/assets/headland.json`.
 
-![Pino, araucaria, quillay, álamo y peumo](recorrido/Bosque.png)
-![Granito, matorral, rama, coirón y juncos](recorrido/Ribera.png)
+![Araucaria, pino, álamo, peumo y quillay en sus dos primeros niveles de detalle; abajo, rocas, riscos, tronco, matorral, chagual, coirón y junco](recorrido/Modelos.jpg)
 
-Las araucarias y los pinos salen de otro script, que escribe `public/media/river-conifers.bin`. Con una ruta al final, además hace una lámina. Las semillas son fijas: dos corridas dan el mismo archivo.
-
-```sh
-blender --background --python blender/assets/conifers.py -- /tmp/coniferas.png
-```
-
-Los atlas en `public/media/` se leen por cuadrantes. Conservar el orden visual de izquierda a derecha, fila superior primero. En `river-ground.jpg` van pradera, granito, grava y suelo de bosque. En `river-leaves.webp` van conífera, quillay, álamo y follaje de arbusto. En `river-silhouettes.webp` van pino, araucaria, álamo y peumo/boldo/arbusto sobre fondo alfa. En `river-craft.webp` van tablones de muelle, revestimiento cálido de cabaña, mampostería de piedra y lino/papel. Mantener el canal alfa de las hojas y siluetas. Comprobar uniones, escala y parpadeo al avanzar y retroceder. Las portadas `source.webp` y `source-portrait.webp` se mantienen por separado y deben actualizarse si cambia el encuadre inicial.
+Los atlas en `public/media/` se leen por cuadrantes, fila superior primero. En `river-ground.jpg` van pradera, granito, grava y suelo de bosque. En `river-craft.webp`, tablones de muelle, revestimiento de cabaña, mampostería y lino. Las portadas, las vistas fijas y `og.jpg` son capturas del propio río: hay que rehacerlas si cambia el encuadre o la luz.
 
 ## Auditoría del 14 de diciembre de 2026
 
@@ -179,6 +176,8 @@ Para probar una metodología nativa tipo `.werkkzeug` / `manifold-3d` / `cesium-
 
 ## Rama de fotorrealismo PBR (`feat/photoreal-fab-pbr`)
 
+> Histórico. La fase 3 reemplazó los escaneos, las siluetas y las hojas de esta rama; `scanPack.ts`, `bake_fab_scans.py`, `river-scans*`, `river-leaves.webp` y `river-silhouettes.webp` ya no existen.
+
 Sobre `exp/cpp-wasm-assets`, esta rama sustituye los mapas planos y mallas simples por materiales PBR de Quixel Megascans, iluminación basada en imagen (IBL), posprocesamiento fílmico y botánica patagónica en Cycles, validados en cuatro ciclos de auditoría visual (**Neon Critic + Council**: **`4,3 → 6,1 → 8,5 → 8,9 / 10` global**, **`8,93 / 10`** promedio por capítulo):
 
 - **Botánica Valdiviana y escaneos (`vegetation.ts`, `scanPack.ts`, `scripts/bake_fab_scans.py`, `scripts/build_pbr_atlases.py`)**: eliminada inversión de normales `DoubleSide`, `alphaToCoverage: false` en RT no-MSAA, dilatación RGB de 18 pasadas sin sangrado oscuro, AO `0,62–1,0`, `SILHOUETTES` corregido 1:1 (`poplar`/`leafy`), estrella radial de 4 planos sin discos horizontales, `envMapIntensity 0,20` y especular `* 0,06`, SSS esmeralda-dorado regulado por elevación solar (sin árboles blancos al atardecer), `fans.castShadow = false` en copas alpha-tested (conservando sombra en troncos) y rango 3D cercano (`splitNear [45, 72, 105, 140]`). Activos: `river-scans.bin` (`341.170` B, 22 mallas), `river-scans.webp` (`572.014` B), `river-scans-pbr.webp` (`399.202` B), `river-leaves.webp` (`146.550` B), `river-silhouettes.webp` (`85.578` B).
@@ -231,26 +230,41 @@ Mismo método y mismas condiciones. «Antes» es la fase 1; el costo por cuadro 
 | Mayor subida de búferes en un cuadro, al volver | `741 KB` | **`36 KB`** |
 | Tiempo de dibujar un cuadro, `#top` / Tecton / Hope / contacto | `2,18` / `2,29` / `1,61` / `1,17 s` | **`1,27` / `1,31` / `0,87` / `0,54 s`** |
 
-`npm run test:river` cuenta los triángulos en vista a lo largo de todo el río y falla sobre `450.000` en escritorio o `150.000` en móvil. Hoy el máximo es `306.000` y `79.000`.
+`npm run test:river` cuenta los triángulos en vista a lo largo de todo el río y falla sobre `450.000` en escritorio o `150.000` en móvil. 
 
 - Para sembrar una especie nueva: agregarla en `FLORA_KEYS` y `HEIGHT` (`flora.ts`) y describir sus niveles en `forestSpecies` (`vegetation.ts`).
 - El terreno sigue siendo lo más caro de la escena. Cada lectura de textura que se agregue a `evalGround` se paga en casi toda la pantalla.
 - El orden de dibujo importa: plantas y casas, agua profunda, terreno, orillas y al final el cielo.
 
-## Fase 3, tanda 1: araucaria y pino (propuesta)
+## Fases 3, 4 y 5 de optimización (diciembre de 2026)
 
-Reemplazan los pinos y las araucarias anteriores en todo el río. El follaje es geometría sólida, sin hojas transparentes, y el color va en los vértices: no agregan texturas.
+Mismo método. «Antes» es `8ef8b17`, el punto de partida.
 
-| | Fase 2 | Con los árboles nuevos |
+| | Antes | Después |
 | --- | ---: | ---: |
-| Máximo de triángulos en vista, escritorio / móvil | `306.000` / `79.000` | `441.000` / `102.000` |
-| Tiempo de dibujar un cuadro, `#trayectoria` / Tecton | `1,20` / `1,36 s` | **`1,01` / `1,19 s`** |
-| Descarga adicional sin comprimir | | `338 KB` |
+| Descarga hasta el primer cuadro 3D, escritorio / móvil | `3.192` / `3.103 KB` | **`1.236` / `1.177 KB`** |
+| Triángulos en la vista más pesada, escritorio / móvil | `2.117.000` / sin medir | **`377.000` / `84.000`** |
+| Tiempo de dibujar un cuadro sin antialias, `#top` / Tecton / Hope / contacto | `2,17` / `2,35` / `1,68` / `1,16 s` | **`1,03` / `0,87` / `0,61` / `0,44 s`** |
+| Lo mismo en móvil, `#top` / Tecton / contacto | `0,67` / `0,61` / `0,84 s` | **`0,37` / `0,30` / `0,37 s`** |
+| Texturas en la GPU, escritorio | `121 MB` | **`90 MB`** |
+| Construir los hitos al arrancar | `890 ms` | **`370 ms`** |
+| CLS, escritorio / móvil | `0,343` / `0,22` | **`0,001` / `0,004`** |
+| Shaders compilados durante el recorrido | `28` | **`0`** |
 
-Hay más triángulos y aun así el cuadro sale antes, porque cada capa de hojas transparentes que se superpone vuelve a pintar los mismos píxeles. En lugar de impostores hay un tercer nivel de unos 100 triángulos.
+El antialias (2 muestras en el nivel 2, 4 en el 3) se paga aparte. Por software devuelve el cuadro al tiempo de partida; en una GPU real cuesta mucho menos, y falta medirlo.
+
+**Fase 3.** Catorce modelos nuevos reemplazan los escaneos, las siluetas y las hojas. La torre del faro es una sola pieza torneada con franjas rectas y su roquerío, una sola malla. Cada pieza de las construcciones sabe de qué material es.
+
+**Fase 4.** Cada capítulo tiene su luz (`KEYS` en `atmosphere.ts`). El agua usa ondas de un Ocean Modifier de Blender, la orilla tiene franja húmeda y espuma, y `Craft` y el terreno comparten la altura sobre el agua (`aBiome.w`).
+
+**Fase 5.** Los teléfonos dibujan a 1,5 de densidad como máximo en el nivel medio, sin desenfoque en las tarjetas. El nivel inicial se elige midiendo. La escena abre con atlas a media resolución; en computador los completos entran después, en franjas de 256 KB por cuadro (`sharpen` en `assets.ts`). El roquerío del faro llega cuando el viaje ya empezó.
+
+**Mapa de horizonte: evaluado y descartado.** Con la altura real del sol (7° a 16° de día), el valle encajonado deja entre 38 % y 75 % del suelo cercano en sombra en los cinco capítulos diurnos medidos. Oscurece justo lo que la tabla de luz pide aclarar, y suma una lectura de textura al terreno, que es lo más caro de la escena.
+
+Contraste de los textos sobre la escena: mínimo `5,0:1` en siete capítulos y tres tamaños de pantalla.
 
 ## Evidencia y límites
 
-- Node `24.24.0`, Zig `0.14.0`, Astro `7.4.14` y Three.js `0.187.0`. La compilación estática genera `/` y `/en/` separando `three-vendor` (`577,8 KB` crudo / `140,7 KB` gzip), `terrain.worker` (`147,8 KB` crudo / `39,8 KB` gzip), `main` (`82,8 KB` crudo / `30,8 KB` gzip) y `river_assets.wasm` (`144,8 KB` crudo / `56,1 KB` gzip). Los atlas siguen en `river-craft.webp` (`103 kB`), `river-silhouettes.webp` (`91 kB`), `river-leaves.webp` (`624 kB`) y `river-ground.jpg` (`392 kB`).
-- `npm run build:cpp` + `npm run test:river` verifican el binario nativo en C++, la paridad altimétrica C++↔TS (`< 1e-4 m`), `FrameClock`, el controlador de calidad, el giro de la cámara, `22` tandas transferidas en `low`/`high`, `10` especies en transición `near/far/near`, `24` familias de props en C++ + variaciones con semilla y encuadre de todas las paradas en `360×800`, `390×844`, `430×932`, `16∶9` y `2.3`.
+- Astro `7.4.14` y Three.js `0.187.0`. El Wasm versionado se compiló con Zig `0.17.1`; las cifras de la rama experimental son de Zig `0.14.0`.
+- `npm run build:cpp` + `npm run test:river` verifican el binario nativo en C++, la paridad altimétrica C++↔TS (`< 1e-4 m`), `FrameClock`, el controlador de calidad, el giro de la cámara, las tandas transferidas en `low`/`high`, los niveles de detalle de cada especie y el máximo de triángulos en vista, `24` familias de props en C++ + variaciones con semilla y encuadre de todas las paradas en `360×800`, `390×844`, `430×932`, `16∶9` y `2.3`.
 - En compilación de producción vista en navegador (`1440×900`, `768×1024`, `390×844` y `?view=read`): `0` errores JS/WebGL, `0 px` de desborde horizontal, `24–67` llamadas de dibujado en movimiento, `CLS < 0,01` y rehidratación completa al regresar de `#contacto` a `#top`. Falta medición de campo en Safari de iPhone y Chrome en Android físico para confirmar LCP/INP reales.

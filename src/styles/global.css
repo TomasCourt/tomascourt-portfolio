@@ -489,8 +489,8 @@ button {
   content: "";
   position: absolute;
   z-index: -1;
-  inset: -70px -60px -50px calc(var(--gutter) * -1);
-  background: radial-gradient(60% 62% at 34% 50%, rgba(6, 9, 18, 0.5), rgba(6, 9, 18, 0.34) 52%, transparent);
+  inset: -150px -60px -120px calc(var(--gutter) * -1);
+  background: radial-gradient(62% 50% at 34% 50%, rgba(6, 9, 18, 0.5), rgba(6, 9, 18, 0.36) 56%, transparent);
   pointer-events: none;
 }
 

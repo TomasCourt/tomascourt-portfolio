@@ -32,10 +32,14 @@ Tomás Court's portfolio: a scroll-driven trip down a river in 3D. The river sta
   - `camera.ts`: the boat camera.
   - `main.ts`: bootstrap, shader warm-up, render loop and picking.
   - `quality.ts`: picks the quality level from frame and GPU times.
-  - `assets.ts`: atlas and wasm downloads, with content hashes. Load scene files through it.
+  - `assets.ts`: atlas and wasm downloads, with content hashes. Load scene files through it. It opens with half-size atlases and brings in the full ones later.
   - `flora.ts`: draws everything planted, with its level of detail. `vegetation.ts` describes the species.
-  - `conifers.ts`: araucarias and pines, modelled by `blender/assets/conifers.py`.
-  - `noise.ts`, `post.ts`: noise baked once, and the single pass that finishes the picture.
+  - `nature.ts`: reads the plants and stones modelled by `blender/assets/nature.py`, and holds their materials.
+  - `device.ts`: what the device is, and when to show pictures instead of the 3D river.
+  - `noise.ts`, `post.ts`, `look.ts`: noise baked once, the single pass that finishes the picture, and its colour curve.
+- `src/scripts/stills.ts` swaps the fixed pictures by chapter for readers who prefer less motion, save data or have no GPU.
+- `docs/rio-de-tomas.md` has the commands to rebuild the models, the water and the atlases, and the measurements. Every material must exist before `warmUp`, or a shader compiles mid-trip and freezes a frame.
+- `/?riverTier=0..3` holds a quality level. `/?riverStats&riverTour` measures the machine it runs on.
 - `docs/content-sources.md` records where every piece of content came from and the decisions made about it. Update it when Tomás sends new material.
 
 ## The river coordinate system

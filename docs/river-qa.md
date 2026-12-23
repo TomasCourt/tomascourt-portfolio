@@ -2,7 +2,7 @@
 
 Run `npm ci`, `npm run test:river` and `npm run build`. Serve the production output with `npm run preview`. Use the URL printed by Astro.
 
-The Node suite exercises both quality presets, five camera aspect ratios (`360×800`, `390×844`, `430×932`, `16:9`, `2.3`), all content stop projections (milestones, docks, lanterns, cinema screens and lighthouse), frame pacing, terrain transfers, vegetation detail changes, all 19 Blender props in `propPack.ts`, and water draw ranges. It does not measure GPU time.
+The Node suite exercises both quality presets, five camera aspect ratios (`360×800`, `390×844`, `430×932`, `16:9`, `2.3`), all content stop projections (milestones, docks, lanterns, cinema screens and lighthouse), frame pacing, terrain transfers, vegetation detail changes, every C++ prop, the triangles in view along the whole river, and water draw ranges. It does not measure GPU time.
 
 ## Browser pass
 

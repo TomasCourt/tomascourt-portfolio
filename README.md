@@ -2,7 +2,7 @@
 
 My portfolio, told as a trip down a river: from a spring in the Andes, past the places I've worked and the projects I've lit along the way, to the Pacific.
 
-Built with [Astro](https://astro.build) and [Three.js](https://threejs.org). The browser builds the river and its surroundings using procedural geometry, textures and Blender specimens packed in `src/scene/treePack.ts` (`scripts/forest.py`) and `src/scene/propPack.ts` (`scripts/props.py`).
+Built with [Astro](https://astro.build) and [Three.js](https://threejs.org). The browser builds the river and its surroundings from a C++ engine compiled to WebAssembly (`cpp/`) and plants and stones modelled by rule in Blender (`blender/assets/`).
 
 **[El río de Tomás · visión, guía técnica, auditoría visual y plan de siete sprints](docs/rio-de-tomas.md)** · [QA](docs/river-qa.md)
 
