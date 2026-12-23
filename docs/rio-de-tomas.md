@@ -263,6 +263,18 @@ El antialias (2 muestras en el nivel 2, 4 en el 3) se paga aparte. Por software 
 
 Contraste de los textos sobre la escena: al menos `4,5:1` en siete capítulos y tres tamaños de pantalla.
 
+## Medición en GPU real (23 de diciembre de 2026)
+
+Compilación de producción en un portátil con dos GPU, Chromium a `1440×900`, bajando el río completo en 12 segundos y con la caché de shaders vacía. «Antes» es el sitio publicado hasta ese día.
+
+| | Antes | Después |
+| --- | ---: | ---: |
+| FPS promedio, AMD Radeon integrada | `36` | **`44`** |
+| FPS promedio, RTX 3050 Laptop | `87` | `82` |
+| Hasta el primer cuadro 3D en la primera visita, AMD / RTX | `6,0` / `6,4 s` | `10,0` / `10,0 s` |
+
+Es una corrida por equipo, así que sirve como orden de magnitud. Faltan un iPhone y un Android físicos.
+
 ## Evidencia y límites
 
 - Astro `7.4.14` y Three.js `0.187.0`. El Wasm versionado se compiló con Zig `0.17.1`; las cifras de la rama experimental son de Zig `0.14.0`.

@@ -1567,6 +1567,7 @@ html:not(.scene-ready) #landscape, .no-webgl #landscape { display: none; }
 .lightbox__nav--next { right: 12px; }
 .lightbox__nav[hidden] { display: none; }
 .card .kicker { display: flex; align-items: center; gap: .7em; }
+.card--contact .kicker { justify-content: center; }
 .card .kicker::before { content: ""; height: 1px; width: 1.7em; background: currentColor; transition: width .35s; }
 .card:is(:hover,:focus-within) .kicker::before { width: 2.6em; }
 .rail__marks li::after { content: ""; position: absolute; inset: -6px; }

@@ -3,6 +3,7 @@ dist/
 .astro/
 .vercel/
 .cache/
+__pycache__/
 
 # dependencies
 node_modules/
