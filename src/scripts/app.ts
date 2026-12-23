@@ -120,6 +120,8 @@ export function boot() {
       m.dataset.y = String(y);
       m.onclick = () => scrollToEl(el);
     }
+    // Until here they were all piled up at the top of the page.
+    marks[0]?.parentElement?.classList.add("is-placed");
   }
   function storyAnchor() {
     if (window.scrollY < 40) return "";
@@ -313,45 +315,7 @@ export function boot() {
     language.search = reading ? "?view=read" : "";
     language.hash = storyAnchor();
   });
-  if (!reading) {
-    riverAudio(dialog, () => sAt(window.scrollY)/S.end);
-    const narrow = matchMedia("(max-width: 720px)");
-    const es = root.lang.startsWith("es");
-    document.querySelectorAll<HTMLElement>(".job__bullets, .project__status, #como-trabajo .chips").forEach((el,i) => {
-      const details = document.createElement("div");
-      details.id = "details-" + i;
-      const more = document.createElement("button");
-      more.type = "button";
-      more.className = "expand";
-      more.setAttribute("aria-controls",details.id);
-      const isStack = el.closest("#como-trabajo") !== null;
-      const keepFirst = el.matches(".job__bullets[data-keep-first]");
-      if (keepFirst && el.children.length > 1) {
-        const extra = document.createElement("ul");
-        extra.className = "job__bullets job__bullets--extra";
-        while (el.children.length > 1) extra.append(el.children[1]);
-        el.after(more, details);
-        details.append(extra);
-      } else {
-        const tags = el.nextElementSibling;
-        el.before(more, details);
-        details.append(el);
-        if (tags?.matches(".chips")) details.append(tags);
-      }
-      let expanded = false;
-      const refresh = () => {
-        more.hidden = !narrow.matches;
-        details.hidden = narrow.matches && !expanded;
-        more.setAttribute("aria-expanded", String(!details.hidden));
-        more.textContent = isStack
-          ? (expanded ? (es ? "Ocultar tecnologías −" : "Hide stack −") : (es ? "Ver tecnologías +" : "Show stack +"))
-          : (expanded ? (es ? "Ver menos −" : "Show less −") : (es ? "Ver detalles +" : "Show details +"));
-      };
-      more.onclick = () => { expanded = !expanded; refresh(); };
-      narrow.addEventListener("change",refresh);
-      refresh();
-    });
-  }
+  if (!reading) riverAudio(dialog, () => sAt(window.scrollY)/S.end);
 
   // layout changes (fonts, images, resize) move the anchors
   buildAnchors();

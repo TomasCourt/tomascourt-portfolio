@@ -1,3 +1,46 @@
+/* System fonts scaled to the metrics of Fraunces and Geist, measured on the text of this page.
+   If the web fonts arrive late, the text changes shape but not place. */
+@font-face {
+  font-family: "Fraunces Fallback";
+  font-style: normal;
+  font-weight: 100 900;
+  src: local("Times New Roman Bold"), local("TimesNewRomanPS-BoldMT"), local("Liberation Serif Bold");
+  size-adjust: 111.7%;
+  ascent-override: 87.6%;
+  descent-override: 22.8%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Fraunces Fallback";
+  font-style: italic;
+  font-weight: 100 900;
+  src: local("Times New Roman Italic"), local("TimesNewRomanPS-ItalicMT"), local("Liberation Serif Italic");
+  size-adjust: 109.1%;
+  ascent-override: 89.7%;
+  descent-override: 23.4%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Geist Fallback";
+  font-style: normal;
+  font-weight: 100 500;
+  src: local("Arial"), local("ArialMT"), local("Liberation Sans"), local("Roboto");
+  size-adjust: 102%;
+  ascent-override: 98.5%;
+  descent-override: 28.9%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Geist Fallback";
+  font-style: normal;
+  font-weight: 501 900;
+  src: local("Arial Bold"), local("Arial-BoldMT"), local("Liberation Sans Bold"), local("Roboto Bold");
+  size-adjust: 101.3%;
+  ascent-override: 99.2%;
+  descent-override: 29.1%;
+  line-gap-override: 0%;
+}
+
 :root {
   --ink: #fbf6ec;
   --ink-dim: rgba(251, 246, 236, 0.78);
@@ -8,8 +51,8 @@
   --accent: #f3b768;
   --accent-2: #8fd3e8;
   --bg: #0d1220;
-  --display: "Fraunces Variable", Georgia, "Times New Roman", serif;
-  --body: "Geist Variable", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --display: "Fraunces Variable", "Fraunces Fallback", Georgia, "Times New Roman", serif;
+  --body: "Geist Variable", "Geist Fallback", system-ui, -apple-system, "Segoe UI", sans-serif;
   --radius: 20px;
   --gutter: clamp(16px, 5vw, 72px);
   color-scheme: dark;
@@ -314,7 +357,10 @@ button {
   list-style: none;
   margin: 0;
   padding: 0;
+  visibility: hidden;
 }
+
+.rail__marks.is-placed { visibility: inherit; }
 
 .rail__marks li {
   position: absolute;

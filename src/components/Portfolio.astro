@@ -14,6 +14,7 @@ import { tagEn,
 } from "../content/site";
 import { dockS, dockSide, lanternS, milestoneS, S, screenS } from "../scene/layout";
 import type { SceneData } from "../scene/landmarks";
+import fold from "../scripts/fold.js?raw";
 
 interface Props {
   lang: Lang;
@@ -354,6 +355,7 @@ const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title,
     </div>
   </section>
 </main>
+<script is:inline set:html={`{${fold}}`} />
 
 <p class="no-webgl-note" role="note">{t(ui.noWebgl)}</p>
 
