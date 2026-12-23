@@ -11,10 +11,10 @@ El río es la identidad del sitio. Conservar su recorrido, los textos en ambos i
 ## Qué contiene esta rama
 
 - El relato, las fotos, los enlaces y el CV viven en HTML. La cámara acompaña el desplazamiento. El índice ofrece los ocho capítulos, lectura sin 3D, sonido opcional y vista de paisaje. El audio se sintetiza al activarlo y se suspende durante los pitches y al ocultar la página.
-- Hay dos portadas WebP, una por orientación. La escena prepara primero la zona de entrada. Un worker genera tramos de terreno y vegetación. Si falla o el visitante salta de capítulo, el hilo principal puede completar el trabajo.
-- El agua combina normales en movimiento, espuma, estela, rompientes y oleaje. Los perfiles superiores añaden reflejos selectivos de objetos y sombras locales. El resplandor nocturno se activa según la luz y las capacidades del equipo.
+- Hay dos portadas WebP, una por orientación. La escena prepara primero la zona de entrada. Un worker genera tramos de terreno y vegetación. Si falla o el visitante salta de capítulo, el hilo principal puede completar el trabajo, un tramo por cuadro. Antes de levantar la portada se compilan todos los shaders y se suben todos los búferes (`warmUp` en `main.ts`).
+- El agua combina normales en movimiento, espuma, estela, rompientes y oleaje. Los perfiles superiores añaden reflejos selectivos de objetos y sombras locales. El resplandor nocturno se activa según la luz y las capacidades del equipo. El mar abierto se funde con el color del cielo en el horizonte (`SKYLINE` en `sky.ts`), y el sol y la luna iluminan el agua por separado.
 - El bosque usa diez modelos de Blender (`scripts/forest.py` → `src/scene/treePack.ts`) distribuidos en formato de bosque de galería ribereño, junto con un atlas de siluetas botánicas 1:1 (`scripts/render_silhouettes.py` → `public/media/river-silhouettes.webp`, 6 triángulos cruzados por árbol distante en lugar de geometrías plásticas). Además, `scripts/props.py` → `src/scene/propPack.ts` genera en Blender 5.2.1 veinticuatro modelos propios (tres tipologías de vivienda vernácula con ventanales reflectantes/iluminados por ciclo solar, ocho emblemas de mayor porte para los faroles de proyectos, cinco estaciones de experiencia autocontenidas, hitos de quebrada, bancas y proyector de cine, farero, cóndor y gaviotas) fusionados en la malla estática de cada parada para no sumar llamadas de dibujado. La vegetación próxima incorpora hojas con recorte alfa y anclaje proporcional a la pendiente. El suelo combina hierba mediterránea esclerófila, granito, grava y tierra; las construcciones y muelles añaden el atlas artesanal `public/media/river-craft.webp` generado con Nano Banana y optimizado a WebP.
-- Hay cuatro niveles de calidad. La resolución interna cambia con la carga y el movimiento. El reloj limita el reposo a unos 24 fps y excluye el reposo del cálculo de calidad. Con movimiento reducido se dibuja bajo demanda. Al alejarse se liberan búferes gráficos y recursos de video.
+- Hay cuatro niveles de calidad. El nivel fija la resolución interna, las sombras y el detalle. Baja tras dos ventanas lentas de casi un segundo, sube solo en reposo y con holgura comprobada, y deja de intentar un nivel que falló dos veces (`quality.ts`). El último nivel estable se recuerda por equipo en `localStorage` (`river-quality-v4`). En reposo se dibuja uno de cada N refrescos de la pantalla, entre 25 y 37 fps. Con movimiento reducido se dibuja bajo demanda. Los tramos lejanos se ocultan y conservan sus búferes (33 MB en total); los videos sí se liberan al alejarse.
 
 ## Cómo ejecutarlo y revisarlo
 
@@ -55,7 +55,9 @@ Para revisar la auditoría original, abrir **docs/recorrido/index.html** directa
 | `src/scripts/app.ts`, `riverAudio.ts` | Interpolación entre desplazamiento y posición, Lenis, diálogos, navegación, sonido y recorrido de diagnóstico. |
 | `src/scene/layout.ts`, `river.ts` | Metros a lo largo del cauce, orillas, anchos, alturas y zonas reservadas. La coordenada s avanza de 0 a 2930. |
 | `src/scene/camera.ts`, `landmarks.ts` | Encuadres, puntos de interés, objetos interactivos y videos. |
-| `src/scene/main.ts`, `frameClock.ts` | Renderizado, presupuestos, ciclo de vida y liberación de recursos. |
+| `src/scene/main.ts`, `frameClock.ts`, `quality.ts` | Renderizado, ritmo de cuadros, nivel de calidad, ciclo de vida y liberación de recursos. |
+| `src/scene/assets.ts`, `scripts/asset-hashes.mjs` | Descarga de atlas y Wasm. La compilación agrega a cada dirección el hash del archivo (`?v=`), y `vercel.json` guarda esas respuestas por un año. |
+| `src/scripts/fold.js` | Pliega los detalles en pantallas angostas. Va incrustado en el HTML para correr antes del primer pintado. |
 | `terrain.ts`, `terrain.worker.ts`, `vegetation.ts`, `wasmAssets.ts` en `src/scene/` | Mallas de terreno, dispersión ribereña, transferencia de atributos y puente con `public/wasm/river_assets.wasm`. |
 | `cpp/include/*.hpp`, `cpp/src/*.cpp`, `scripts/build-cpp.mjs` | Motor geométrico C++20 compilado a WebAssembly (`wasm32-wasi`): matemática exacta del río, botánica, arquitectura vernácula paramétrica, normales por ángulo de pliegue y oclusión ambiental (AO). |
 | `water.ts`, `sky.ts`, `atmosphere.ts`, `glow.ts`, `particles.ts` en `src/scene/` | Materiales, luz, clima, partículas y evolución de la hora del día. |
@@ -189,8 +191,24 @@ Sobre `exp/cpp-wasm-assets`, esta rama sustituye los mapas planos y mallas simpl
 | Escritorio `1440×900` (`rafFps`, `calls`, `DPR`) | `Q1 / 0,80`, `33–87`, `0` err | `57–75`, `37–89` | `Q1 / 1,00`, **`61–79 fps`**, **`35–87` calls**, `0` err |
 | Tablet `768×1024` / Móvil `375×812` (`rafFps`) | `84–94` / `144` (`4` `<44px`) | `62–89` / `119–133` | **`71–85` / `133–142 fps`** (`0` `<44px`, `0 px` ovf) |
 
+## Fase 1 de optimización (diciembre de 2026)
+
+Medido en la compilación de producción con Chrome y render por software (SwiftShader), así que los tiempos de CPU sirven para comparar y no hay cifras de FPS. Recorrido completo de ida y vuelta, 1.800 cuadros por sentido, a `1440×900`.
+
+| | Antes | Después |
+| --- | ---: | ---: |
+| Shaders compilados durante el recorrido (ida / vuelta) | `28` / `3` | **`0` / `0`** |
+| Cuadro más lento de CPU, ida | `105–191 ms` | **`16–29 ms`** |
+| Cuadro más lento de CPU, vuelta | `45–51 ms` | **`9–24 ms`** |
+| Giro máximo de la cámara en un cuadro, a `1.500 px/s` | `109°` | **`4,2°`** |
+| CLS en la peor entrada directa (escritorio / móvil) | `0,343` / `0,22` | **`0,001` / `0,004`** |
+
+Para que siga en cero, un material nuevo tiene que existir antes de `warmUp`, con sus mapas ya asignados (agregar o quitar un mapa cambia el shader) y con `customProgramCacheKey` propio si usa `onBeforeCompile`. Las luces no deben cambiar `castShadow` en marcha.
+
+Falta medir FPS en equipos reales con `/?riverStats&riverTour`. Los triángulos por cuadro siguen altos (mediana de `1,5–1,7 M` en escritorio); eso es la fase 2.
+
 ## Evidencia y límites
 
 - Node `24.24.0`, Zig `0.14.0`, Astro `7.4.14` y Three.js `0.187.0`. La compilación estática genera `/` y `/en/` separando `three-vendor` (`577,8 KB` crudo / `140,7 KB` gzip), `terrain.worker` (`147,8 KB` crudo / `39,8 KB` gzip), `main` (`82,8 KB` crudo / `30,8 KB` gzip) y `river_assets.wasm` (`144,8 KB` crudo / `56,1 KB` gzip). Los atlas siguen en `river-craft.webp` (`103 kB`), `river-silhouettes.webp` (`91 kB`), `river-leaves.webp` (`624 kB`) y `river-ground.jpg` (`392 kB`).
-- `npm run build:cpp` + `npm run test:river` verifican el binario nativo en C++, la paridad altimétrica C++↔TS (`< 1e-4 m`), `FrameClock`, `22` tandas transferidas en `low`/`high`, `10` especies en transición `near/far/near`, `24` familias de props en C++ + variaciones con semilla y encuadre de todas las paradas en `360×800`, `390×844`, `430×932`, `16∶9` y `2.3`.
+- `npm run build:cpp` + `npm run test:river` verifican el binario nativo en C++, la paridad altimétrica C++↔TS (`< 1e-4 m`), `FrameClock`, el controlador de calidad, el giro de la cámara, `22` tandas transferidas en `low`/`high`, `10` especies en transición `near/far/near`, `24` familias de props en C++ + variaciones con semilla y encuadre de todas las paradas en `360×800`, `390×844`, `430×932`, `16∶9` y `2.3`.
 - En compilación de producción vista en navegador (`1440×900`, `768×1024`, `390×844` y `?view=read`): `0` errores JS/WebGL, `0 px` de desborde horizontal, `24–67` llamadas de dibujado en movimiento, `CLS < 0,01` y rehidratación completa al regresar de `#contacto` a `#top`. Falta medición de campo en Safari de iPhone y Chrome en Android físico para confirmar LCP/INP reales.

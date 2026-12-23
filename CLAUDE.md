@@ -30,7 +30,9 @@ Tomás Court's portfolio: a scroll-driven trip down a river in 3D. The river sta
   - `atmosphere.ts`: time of day keyed by place on the river.
   - `landmarks.ts`: villages, lanterns, screens and the lighthouse.
   - `camera.ts`: the boat camera.
-  - `main.ts`: bootstrap, render loop and picking.
+  - `main.ts`: bootstrap, shader warm-up, render loop and picking.
+  - `quality.ts`: picks the quality level from frame and GPU times.
+  - `assets.ts`: atlas and wasm downloads, with content hashes. Load scene files through it.
 - `docs/content-sources.md` records where every piece of content came from and the decisions made about it. Update it when Tomás sends new material.
 
 ## The river coordinate system
