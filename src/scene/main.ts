@@ -17,11 +17,6 @@ import {
   DoubleSide, FrontSide, InstancedMesh, PCFShadowMap, Group, Mesh, MeshBasicMaterial, Object3D, PlaneGeometry, Texture, Material, VideoTexture,
   WebGLRenderTarget, HalfFloatType, BufferGeometry, BufferAttribute,
 } from "three";
-import { EffectComposer } from "three/addons/postprocessing/EffectComposer.js";
-import { OutputPass } from "three/addons/postprocessing/OutputPass.js";
-import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
-import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
-import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 import { atlasesReady, loadAtlas } from "./assets";
 import { createAtmosphere, sampleAtmosphere } from "./atmosphere";
 import { CameraRig } from "./camera";
@@ -31,7 +26,9 @@ import { GlowField } from "./glow";
 import { createIBL } from "./ibl";
 import { Landmarks, lighthouseV, registerZones, type PickType, type SceneData } from "./landmarks";
 import { smoothstep } from "./math";
+import { bakeNoise } from "./noise";
 import { Particles } from "./particles";
+import { Post } from "./post";
 import { Governor, GpuTimer, rememberedTier, rememberTier } from "./quality";
 import { disposeSharedScanTextures, ensureScanTextures } from "./scanPack";
 import { createSky, updateSky } from "./sky";
@@ -57,39 +54,6 @@ export interface SceneHandle {
 
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 
-const FilmicGradeShader = {
-  uniforms: {
-    tDiffuse: { value: null as Texture | null },
-    uTime: { value: 0 },
-  },
-  vertexShader: /* glsl */ `
-    varying vec2 vUv;
-    void main() {
-      vUv = uv;
-      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
-    }
-  `,
-  fragmentShader: /* glsl */ `
-    uniform sampler2D tDiffuse;
-    uniform float uTime;
-    varying vec2 vUv;
-    void main() {
-      vec4 texel = texture2D(tDiffuse, vUv);
-      vec3 col = max(texel.rgb, vec3(0.0));
-      float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      float sLuma = pow(max(luma, 0.0001), 1.0 / 2.2);
-      col = max(mix(vec3(luma), col, 1.06), vec3(0.0));
-      col *= mix(vec3(0.95, 0.99, 1.05), vec3(1.04, 1.01, 0.96), smoothstep(0.18, 0.82, sLuma));
-      col *= mix(0.97, 1.05, smoothstep(0.12, 0.72, sLuma));
-      vec2 d = vUv - 0.5;
-      col *= 1.0 - dot(d, d) * 0.20;
-      float n = fract(sin(dot(gl_FragCoord.xy + fract(uTime * 13.7) * 137.0, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-      col += n * 0.008 * max(luma, 0.02);
-      gl_FragColor = vec4(max(col, vec3(0.0)), texel.a);
-    }
-  `,
-};
-
 export function detectQuality(): Quality {
   const coarse = matchMedia("(pointer: coarse)").matches;
   const small = Math.min(screen.width, screen.height) < 700;
@@ -107,7 +71,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const progress = (p: number) => opts.onProgress?.(p);
 
-  const renderer = new WebGLRenderer({ canvas, antialias: true, powerPreference: "default" });
+  const renderer = new WebGLRenderer({ canvas, antialias: mobile, powerPreference: "default" });
   const machine = (() => {
     const gl = renderer.getContext();
     const info = gl.getExtension("WEBGL_debug_renderer_info");
@@ -129,6 +93,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   renderer.toneMapping = AgXToneMapping;
   renderer.toneMappingExposure = 1.05;
 
+  let dropNoise = bakeNoise(renderer, mobile ? 512 : 1024);
   const scene = new Scene();
   scene.fog = new Fog(0xffffff, 60, 900);
   const camera = new PerspectiveCamera(55, window.innerWidth / window.innerHeight, 0.5, 7000);
@@ -285,32 +250,8 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   let ibl = createIBL(renderer);
   progress(0.9);
 
-  let composer: EffectComposer | null = null;
-  let bloom: UnrealBloomPass | null = null;
-  let gradePass: ShaderPass | null = null;
-  const canBloom = !mobile && renderer.extensions.has("EXT_color_buffer_float");
-  const fitBloom = (w: number, h: number) => {
-    if (!bloom) return;
-    const bw = Math.max(1, Math.round(w * 0.5));
-    const bh = Math.max(1, Math.round(h * 0.5));
-    bloom.resolution.set(bw, bh);
-    bloom.setSize(bw, bh);
-  };
-  function initBloom() {
-    const target = new WebGLRenderTarget(1, 1, { type: HalfFloatType });
-    composer = new EffectComposer(renderer, target);
-    composer.addPass(new RenderPass(scene, camera));
-    const bw = Math.max(1, Math.round(innerWidth * 0.5));
-    const bh = Math.max(1, Math.round(innerHeight * 0.5));
-    bloom = new UnrealBloomPass(new Vector2(bw, bh), 0.22, 0.55, 0.92);
-    composer.addPass(bloom);
-    gradePass = new ShaderPass(FilmicGradeShader);
-    composer.addPass(gradePass);
-    composer.addPass(new OutputPass());
-    composer.setPixelRatio(dpr);
-    composer.setSize(innerWidth, innerHeight);
-    fitBloom(innerWidth, innerHeight);
-  }
+  // Phones draw straight to the canvas, with its own antialiasing.
+  const post = !mobile && renderer.extensions.has("EXT_color_buffer_float") ? new Post(renderer) : null;
 
   const rig = new CameraRig(camera, landmarks.pois);
   const atmo = createAtmosphere();
@@ -329,11 +270,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     drawn = size;
     renderer.setPixelRatio(dpr);
     renderer.setSize(w, h, false);
-    if (composer) {
-      composer.setPixelRatio(dpr);
-      composer.setSize(w, h);
-      fitBloom(w, h);
-    }
+    post?.setSize(w, h, dpr);
   };
   resize();
   window.addEventListener("resize", resize);
@@ -392,6 +329,8 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     // Everything else is uploaded again on demand, but these were drawn once on the old context.
     ibl.dispose();
     ibl = createIBL(renderer);
+    dropNoise();
+    dropNoise = bakeNoise(renderer, mobile ? 512 : 1024);
     shadowS = -Infinity;
     invalid = true;
     last = performance.now();
@@ -592,22 +531,18 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     }
     glow.update(time, 0.35 + 0.75 * atmo.lamps, bufferH, camera.fov);
     particles.update(time, bufferH / 2 / Math.tan((camera.fov * Math.PI) / 360), atmo.lamps, rig.s);
-    // The composer stays at every level. Drawing straight to the canvas needs another version of
-    // every shader, and that freeze would land on a machine that is already struggling.
-    if (bloom) bloom.enabled = tier >= 1;
-    if (bloom) bloom.strength = 0.22 + 0.14 * atmo.lamps + 0.08 * atmo.night;
-    if (gradePass) gradePass.uniforms.uTime.value = reduced ? 0 : time;
+    if (post) post.strength = 0.22 + 0.14 * atmo.lamps + 0.08 * atmo.night;
 
-    if (next) next.frustumCulled = true;
     if (hoverDirty && lastEvent) {
       hoverDirty = false;
       const over = lastEvent.target === canvas && pickAt(lastEvent.clientX, lastEvent.clientY);
       canvas.style.cursor = over ? "pointer" : "";
     }
 
-    if (composer) composer.render();
+    if (post) post.render(scene, camera, reduced ? 0 : time);
     else renderer.render(scene, camera);
     gpu.end();
+    if (next) next.frustumCulled = true;
     if (!ready) {
       ready = true;
       first = Math.round(performance.now());
@@ -700,7 +635,6 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     // the scene has to be in the state it will be drawn in.
     sampleAtmosphere(rig.s, atmo);
     ibl.update(scene, rig.s, atmo, hemi);
-    if (canBloom) initBloom();
     // Something that only exists further down: a playing screen.
     const spare = new Group();
     const playing = new VideoTexture(document.createElement("video"));
@@ -727,9 +661,9 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
         o.count = Math.min(1, o.count);
       }
     });
-    // The scene is drawn to half floats with the composer and straight to the canvas without it.
+    // The scene is drawn to half floats on a computer and straight to the canvas on a phone.
     // A few pixels are enough either way.
-    const target = composer ? new WebGLRenderTarget(4, 4, { type: HalfFloatType }) : null;
+    const target = post ? new WebGLRenderTarget(4, 4, { type: HalfFloatType }) : null;
     renderer.setRenderTarget(target);
     const compiled = renderer.compileAsync(scene, camera).catch(() => {});
     renderer.setRenderTarget(null);
@@ -796,8 +730,8 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       }
       for (const tex of textures) tex.dispose();
       water.uniforms.uRipples.value.dispose();
-      composer?.passes.forEach(p => p.dispose());
-      composer?.dispose();
+      post?.dispose();
+      dropNoise();
       ibl.dispose();
       disposeForest();
       disposeSharedScanTextures();

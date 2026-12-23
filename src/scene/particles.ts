@@ -25,6 +25,7 @@ import { S, dockS, dockSide } from "./layout";
 import { rng } from "./math";
 import { frameAt, halfWidth, heightAt, waterLevel, WATERFALLS } from "./river";
 import type { Quality } from "./terrain";
+import { NOISE, noise } from "./noise";
 
 // ---------------------------------------------------------------------------
 // 1. Fireflies across #proyectos .. #pitches reeds (s=1450..2650)
@@ -184,18 +185,7 @@ const mistSheetFragment = /* glsl */ `
   varying vec3 vWorldPos;
   varying vec4 vParams;
 
-  float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-  float vnoise(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x),
-               mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x), u.y);
-  }
-  float fbm(vec2 p) {
-    float s = 0.0, a = 0.54;
-    for (int i = 0; i < 3; i++) { s += a * vnoise(p); p *= 2.09; a *= 0.48; }
-    return s;
-  }
+  ${NOISE}
 
   void main() {
     vec2 c = (vUv - 0.5) * 2.0;
@@ -204,15 +194,16 @@ const mistSheetFragment = /* glsl */ `
 
     float phase = vParams.w;
     vec2 flowUv = vWorldPos.xz * 0.022 + vec2(uTime * 0.028 + phase * 5.0, -uTime * 0.015 + phase * 3.0);
-    float n1 = fbm(flowUv);
-    float n2 = fbm(flowUv * 1.9 - vec2(uTime * 0.018, uTime * 0.012));
+    float n1 = noiseAt(flowUv).b;
+    float n2 = noiseAt(flowUv * 1.9 - vec2(uTime * 0.018, uTime * 0.012)).b;
     float wisps = smoothstep(0.28, 0.86, n1 * 0.68 + n2 * 0.32);
 
     // Soft world-height fade and camera proximity fade so we never slice harshly
     float hFade = clamp(1.0 - abs(vWorldPos.y - vParams.x) / max(vParams.y, 1.0), 0.25, 1.0);
     vec3 toFrag = vWorldPos - cameraPosition;
     float dist = length(toFrag);
-    float camFade = smoothstep(10.0, 42.0, dist) * (1.0 - smoothstep(420.0, 820.0, dist));
+    // Up close a sheet covers half the screen and only washes the colours out.
+    float camFade = smoothstep(28.0, 95.0, dist) * (1.0 - smoothstep(420.0, 820.0, dist));
     float alpha = edge * wisps * hFade * camFade * vParams.z;
     if (alpha <= 0.003) discard;
 
@@ -486,6 +477,7 @@ export class Particles {
         uSunColor: { value: new Color("#ffc98d") },
         uSunDir: { value: new Vector3(0, 0.3, 1) },
         uNight: { value: 0 },
+        uNoise: noise.uNoise,
       },
       transparent: true,
       depthWrite: false,

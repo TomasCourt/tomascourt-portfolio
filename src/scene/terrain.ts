@@ -11,6 +11,7 @@ import {
   type Vector3,
 } from "three";
 import { loadAtlas } from "./assets";
+import { NOISE, noise } from "./noise";
 import { S_MIN, terrainZones } from "./river";
 import { syncZonesToWasm, wasmTerrainChunk } from "./wasmAssets";
 
@@ -119,11 +120,12 @@ export function gridIndex(rows: number, cols: number, step: number): BufferAttri
 }
 
 /** Metres from the camera to a stretch at which it drops to half and to a quarter of its rows. */
-const DETAIL = [[15, 150], [30, 240], [55, 360], [110, 560]];
+const DETAIL = [[25, 220], [90, 460], [100, 760], [180, 1100]];
 
 export function terrainDetail(mesh: Mesh, eye: Vector3, tier: number) {
   const { steps, step = 0 } = mesh.userData as { steps: BufferAttribute[]; step?: number };
-  const d = mesh.geometry.boundingBox!.distanceToPoint(eye);
+  // Above the first bend the ground is stretched into mountains, and their crests are the picture.
+  const d = mesh.geometry.boundingBox!.distanceToPoint(eye) * (mesh.userData.s < 135 ? 0.25 : 1);
   let next = 0;
   for (const limit of DETAIL[tier]) if (d > limit) next++;
   // Moving in and out of the limit must not flicker.
@@ -150,29 +152,7 @@ export const groundGLSL = /* glsl */ `
   varying vec3 vSoilPoint;
   varying vec3 vBiome;
   varying vec3 vWorldNormal;
-  float groundHash(vec2 p) {
-    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
-  }
-  float groundNoise(vec2 p) {
-    vec2 i = floor(p);
-    vec2 f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(
-      mix(groundHash(i), groundHash(i + vec2(1.0, 0.0)), u.x),
-      mix(groundHash(i + vec2(0.0, 1.0)), groundHash(i + vec2(1.0, 1.0)), u.x),
-      u.y
-    );
-  }
-  float groundFbm(vec2 p) {
-    float s = 0.0;
-    float a = 0.5;
-    for (int i = 0; i < 3; i++) {
-      s += a * groundNoise(p);
-      p = mat2(0.8, -0.6, 0.6, 0.8) * p * 2.05;
-      a *= 0.5;
-    }
-    return s;
-  }
+  ${NOISE}
   vec3 groundSampleGrad(sampler2D atlas, vec2 uv, vec2 duvdx, vec2 duvdy, vec2 cell) {
     vec2 t = abs(fract(uv * 0.5) * 2.0 - 1.0);
     vec2 st = cell * 0.5 + 0.012 + t * 0.476;
@@ -194,20 +174,24 @@ export const groundGLSL = /* glsl */ `
     float gully = smoothstep(0.01, 0.16, concav);
 
     // Smooth triplanar weights from interpolated world normal avoid flat triangle facet seams.
-    vec3 weight = pow(abs(wn), vec3(4.0));
-    weight /= max(dot(weight, vec3(1.0)), 1e-6);
+    vec3 weight = pow(abs(wn), vec3(5.0));
+    weight = max(weight / max(dot(weight, vec3(1.0)), 1e-6) - 0.1, vec3(0.0));
+    weight /= dot(weight, vec3(1.0));
 
     // Enrich flat village terraces & break up hillside shading bands with multi-scale FBM.
     float flatMask = smoothstep(0.84, 0.97, wn.y) * (1.0 - smoothstep(0.15, 0.55, biome.y));
     float slopeMask = smoothstep(0.08, 0.45, 1.0 - wn.y);
     float cliffFace = 1.0 - smoothstep(0.68, 0.84, wn.y);
-    float nTerrace = groundFbm(p.xz * 0.068 + vec2(3.7, -2.1));
-    float nMeadow = groundFbm(p.xz * 0.19 - vec2(5.4, 8.2));
-    float nSlope = groundFbm(mat2(0.707, -0.707, 0.707, 0.707) * p.xz * 0.026 + vec2(11.3, 4.7));
-    float nStrata = groundFbm(vec2(p.x * 0.052 + p.y * 0.014, p.z * 0.052 - p.y * 0.012));
-    // Macro hillside meadow/heather/path octaves (0.008..0.025 freq) to eliminate Play-Doh olive slopes
-    float nMacroBiome = groundFbm(mat2(0.866, -0.5, 0.5, 0.866) * p.xz * 0.0095 + vec2(4.2, -7.8));
-    float nMacroPatch = groundFbm(mat2(0.643, 0.766, -0.766, 0.643) * p.xz * 0.022 + vec2(-9.1, 3.4));
+    // Four reads for six patterns: the channels are independent, and brought to the same mean.
+    vec3 fine = noiseAt(vec2(p.x * 0.060 + p.y * 0.014, p.z * 0.060 - p.y * 0.012));
+    vec3 broad = noiseAt(mat2(0.707, -0.707, 0.707, 0.707) * p.xz * 0.024 + vec2(11.3, 4.7));
+    float nStrata = fine.g;
+    float nTerrace = fine.b * 0.948;
+    float nSlope = broad.g;
+    float nMacroPatch = broad.b * 0.948;
+    float nMeadow = noiseAt(p.xz * 0.19 - vec2(5.4, 8.2)).g;
+    // Meadow, heather and paths, tens of metres wide, so that no slope is one flat olive
+    float nMacroBiome = noiseAt(mat2(0.866, -0.5, 0.5, 0.866) * p.xz * 0.0095 + vec2(4.2, -7.8)).g;
 
     float bX = clamp(biome.x * mix(1.0, 0.35 + 0.72 * smoothstep(0.32, 0.72, nTerrace), flatMask)
       - flatMask * 0.24 * smoothstep(0.46, 0.76, nMeadow), 0.0, 1.0);
@@ -228,6 +212,14 @@ export const groundGLSL = /* glsl */ `
     float loamW = floorW * (1.0 - bY) * bZ;
     float cliffW = floorW * bY;
     float gravelW = bX;
+    // Every sample costs. A material that adds less than a tenth leaves its share to the others,
+    // so most pixels read one or two of the four.
+    vec4 share = max(vec4(turfW, loamW, cliffW, gravelW) - 0.1, vec4(0.0));
+    share /= dot(share, vec4(1.0));
+    turfW = share.x;
+    loamW = share.y;
+    cliffW = share.z;
+    gravelW = share.w;
 
     float dist = length(p - cameraPosition);
     float microFade = 1.0 - smoothstep(45.0, 260.0, dist);
@@ -240,13 +232,13 @@ export const groundGLSL = /* glsl */ `
       vec3 accA = vec3(0.0);
       vec3 accP = vec3(0.0);
       float wSum = 0.0;
-      if (turfW > 0.01) {
+      if (turfW > 0.0) {
         vec2 uv = q * 0.22;
         accA += groundSampleGrad(uGroundAtlas, uv, qdx * 0.22, qdy * 0.22, vec2(0.0, 1.0)) * turfW;
         accP += groundSampleGrad(uGroundPbrAtlas, uv, qdx * 0.22, qdy * 0.22, vec2(0.0, 1.0)) * turfW;
         wSum += turfW;
       }
-      if (loamW > 0.01) {
+      if (loamW > 0.0) {
         mat2 mLoam = mat2(0.87, 0.5, -0.5, 0.87) * 0.29;
         vec2 uv = mLoam * q;
         vec2 dux = mLoam * qdx;
@@ -255,21 +247,21 @@ export const groundGLSL = /* glsl */ `
         accP += groundSampleGrad(uGroundPbrAtlas, uv, dux, duy, vec2(1.0, 0.0)) * loamW;
         wSum += loamW;
       }
-      if (cliffW > 0.01) {
+      if (cliffW > 0.0) {
         vec3 cA = vec3(0.0);
         vec3 cP = vec3(0.0);
         float cw = 0.0;
-        if (weight.x > 0.04) {
+        if (weight.x > 0.0) {
           cA += groundSampleGrad(uGroundAtlas, p.zy * 0.118 + drift * 0.12, pdx.zy * 0.118, pdy.zy * 0.118, vec2(1.0, 1.0)) * weight.x;
           cP += groundSampleGrad(uGroundPbrAtlas, p.zy * 0.118 + drift * 0.12, pdx.zy * 0.118, pdy.zy * 0.118, vec2(1.0, 1.0)) * weight.x;
           cw += weight.x;
         }
-        if (weight.y > 0.04) {
+        if (weight.y > 0.0) {
           cA += groundSampleGrad(uGroundAtlas, p.xz * 0.126 + drift * 0.08, pdx.xz * 0.126, pdy.xz * 0.126, vec2(1.0, 1.0)) * weight.y;
           cP += groundSampleGrad(uGroundPbrAtlas, p.xz * 0.126 + drift * 0.08, pdx.xz * 0.126, pdy.xz * 0.126, vec2(1.0, 1.0)) * weight.y;
           cw += weight.y;
         }
-        if (weight.z > 0.04) {
+        if (weight.z > 0.0) {
           cA += groundSampleGrad(uGroundAtlas, p.xy * 0.111 + drift * 0.16, pdx.xy * 0.111, pdy.xy * 0.111, vec2(1.0, 1.0)) * weight.z;
           cP += groundSampleGrad(uGroundPbrAtlas, p.xy * 0.111 + drift * 0.16, pdx.xy * 0.111, pdy.xy * 0.111, vec2(1.0, 1.0)) * weight.z;
           cw += weight.z;
@@ -279,7 +271,7 @@ export const groundGLSL = /* glsl */ `
         accP += (cP * invCw) * cliffW;
         wSum += cliffW;
       }
-      if (gravelW > 0.01) {
+      if (gravelW > 0.0) {
         vec2 uv = q * 0.33;
         accA += groundSampleGrad(uGroundAtlas, uv, qdx * 0.33, qdy * 0.33, vec2(0.0, 0.0)) * gravelW;
         accP += groundSampleGrad(uGroundPbrAtlas, uv, qdx * 0.33, qdy * 0.33, vec2(0.0, 0.0)) * gravelW;
@@ -293,6 +285,8 @@ export const groundGLSL = /* glsl */ `
     // Gated Rotated Macro geological rock/meadow octave (q * 0.034) extending out to 1,450 m
     vec3 detailMacro = base;
     vec3 pbrMacro = vec3(0.5, 0.5, 0.9);
+    // Far relief shows on bare rock alone, and up close the fine one replaces it.
+    bool relief = cliffW > 0.0 && microFade < 0.99;
     if (macroFade > 0.01) {
       mat2 mMacro = mat2(0.80, -0.60, 0.60, 0.80) * 0.034;
       vec2 qMacro = mMacro * q;
@@ -301,64 +295,61 @@ export const groundGLSL = /* glsl */ `
       vec3 accA = vec3(0.0);
       vec3 accP = vec3(0.0);
       float wSum = 0.0;
-      if (turfW > 0.01) {
+      if (turfW > 0.0) {
         accA += groundSampleGrad(uGroundAtlas, qMacro, dmx, dmy, vec2(0.0, 1.0)) * turfW;
-        accP += groundSampleGrad(uGroundPbrAtlas, qMacro, dmx, dmy, vec2(0.0, 1.0)) * turfW;
         wSum += turfW;
       }
-      if (loamW > 0.01) {
+      if (loamW > 0.0) {
         mat2 mLoamM = mat2(0.55, 0.835, -0.835, 0.55) * 0.034;
         vec2 uv = mLoamM * q;
         vec2 dux = mLoamM * qdx;
         vec2 duy = mLoamM * qdy;
         accA += groundSampleGrad(uGroundAtlas, uv, dux, duy, vec2(1.0, 0.0)) * loamW;
-        accP += groundSampleGrad(uGroundPbrAtlas, uv, dux, duy, vec2(1.0, 0.0)) * loamW;
         wSum += loamW;
       }
-      if (cliffW > 0.01) {
+      if (cliffW > 0.0) {
         vec3 cA = vec3(0.0);
         vec3 cP = vec3(0.0);
         float cw = 0.0;
-        if (weight.x > 0.04) {
+        if (weight.x > 0.0) {
           vec2 uv = vec2(p.z * 0.034 + p.y * 0.011, p.y * 0.044) + drift * 0.05;
           vec2 dux = vec2(pdx.z * 0.034 + pdx.y * 0.011, pdx.y * 0.044);
           vec2 duy = vec2(pdy.z * 0.034 + pdy.y * 0.011, pdy.y * 0.044);
           cA += groundSampleGrad(uGroundAtlas, uv, dux, duy, vec2(1.0, 1.0)) * weight.x;
-          cP += groundSampleGrad(uGroundPbrAtlas, uv, dux, duy, vec2(1.0, 1.0)) * weight.x;
+          if (relief) cP += groundSampleGrad(uGroundPbrAtlas, uv, dux, duy, vec2(1.0, 1.0)) * weight.x;
           cw += weight.x;
         }
-        if (weight.y > 0.04) {
+        if (weight.y > 0.0) {
           vec2 uv = qMacro * 0.94;
           cA += groundSampleGrad(uGroundAtlas, uv, dmx * 0.94, dmy * 0.94, vec2(1.0, 1.0)) * weight.y;
-          cP += groundSampleGrad(uGroundPbrAtlas, uv, dmx * 0.94, dmy * 0.94, vec2(1.0, 1.0)) * weight.y;
+          if (relief) cP += groundSampleGrad(uGroundPbrAtlas, uv, dmx * 0.94, dmy * 0.94, vec2(1.0, 1.0)) * weight.y;
           cw += weight.y;
         }
-        if (weight.z > 0.04) {
+        if (weight.z > 0.0) {
           vec2 uv = vec2(p.x * 0.034 - p.y * 0.011, p.y * 0.044) + drift * 0.05;
           vec2 dux = vec2(pdx.x * 0.034 - pdx.y * 0.011, pdx.y * 0.044);
           vec2 duy = vec2(pdy.x * 0.034 - pdy.y * 0.011, pdy.y * 0.044);
           cA += groundSampleGrad(uGroundAtlas, uv, dux, duy, vec2(1.0, 1.0)) * weight.z;
-          cP += groundSampleGrad(uGroundPbrAtlas, uv, dux, duy, vec2(1.0, 1.0)) * weight.z;
+          if (relief) cP += groundSampleGrad(uGroundPbrAtlas, uv, dux, duy, vec2(1.0, 1.0)) * weight.z;
           cw += weight.z;
         }
         float invCw = 1.0 / max(cw, 1e-4);
         accA += (cA * invCw) * cliffW;
-        accP += (cP * invCw) * cliffW;
+        accP = mix(pbrMacro, cP * invCw, cliffW);
         wSum += cliffW;
       }
-      if (gravelW > 0.01) {
+      if (gravelW > 0.0) {
         vec2 uv = qMacro * 1.18;
         accA += groundSampleGrad(uGroundAtlas, uv, dmx * 1.18, dmy * 1.18, vec2(0.0, 0.0)) * gravelW;
-        accP += groundSampleGrad(uGroundPbrAtlas, uv, dmx * 1.18, dmy * 1.18, vec2(0.0, 0.0)) * gravelW;
         wSum += gravelW;
       }
       float invW = 1.0 / max(wSum, 1e-4);
       detailMacro = accA * invW;
-      pbrMacro = accP * invW;
+      if (relief) pbrMacro = accP;
     }
 
-    vec3 detail = mix(detailMacro, mix(detailMacro, detailMicro, 0.74), microFade);
-    vec3 pbrMix = mix(pbrMacro, mix(pbrMacro, pbrMicro, 0.76), microFade);
+    vec3 detail = mix(detailMacro, detailMicro, 0.74 * microFade);
+    vec3 pbrMix = mix(pbrMacro, pbrMicro, microFade);
 
     // Restrict shoreline dampness strictly to immediate water-line fringe (biome.x > 0.65 & dark bank vertex attenuation).
     float luma = dot(base, vec3(0.35, 0.45, 0.2));
@@ -417,8 +408,8 @@ export const groundGLSL = /* glsl */ `
     float dMix = max(baseDMix, cliffFace * 0.88 * macroFade);
     outCol = mix(rockBase, shadedDetail, dMix);
 
-    // Raised tangent-plane normal relief: 1.45 near -> 0.74 far; >= 0.92 on steep cliff faces
-    float baseNormGain = mix(0.74, 1.45, microFade) * macroFade * (1.0 - effSnow * 0.52);
+    // Raised tangent-plane normal relief: 1.10 near -> 0.74 far; >= 0.92 on steep cliff faces
+    float baseNormGain = mix(0.74, 1.10, microFade) * macroFade * (1.0 - effSnow * 0.52);
     float normGain = max(baseNormGain, cliffFace * 0.92 * macroFade);
     vec3 upRef = abs(wn.y) < 0.92 ? vec3(0.0, 1.0, 0.0) : vec3(0.0, 0.0, 1.0);
     vec3 tX = normalize(cross(upRef, wn));
@@ -435,10 +426,11 @@ export const groundGLSL = /* glsl */ `
 
 export function textureTerrain(material: MeshStandardMaterial, invalidate: () => void): { ground?: Texture; pbr?: Texture } {
   const atlas = loadAtlas("/media/river-ground.jpg", SRGBColorSpace, 4, invalidate);
-  const pbrAtlas = loadAtlas("/media/river-ground-pbr.webp", NoColorSpace, 4, invalidate);
+  const pbrAtlas = loadAtlas("/media/river-ground-pbr.webp", NoColorSpace, 1, invalidate);
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uGroundAtlas = { value: atlas };
     shader.uniforms.uGroundPbrAtlas = { value: pbrAtlas };
+    shader.uniforms.uNoise = noise.uNoise;
     shader.vertexShader =
       "attribute vec3 aBiome; varying vec3 vSoilPoint; varying vec3 vBiome; varying vec3 vWorldNormal;\n" +
       shader.vertexShader.replace(

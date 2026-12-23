@@ -191,9 +191,9 @@ class List {
 }
 
 /** Pixels below which a piece is dropped, by quality level. */
-const CUT = [15, 11, 8, 6];
+const CUT = [14, 9, 8, 6];
 /** Detail steps start this much earlier or later than at level 2. */
-const EAGER = [1.9, 1.45, 1, 0.78];
+const EAGER = [1.7, 1.15, 1, 0.78];
 const LONGEST = 1500;
 
 export class Flora {

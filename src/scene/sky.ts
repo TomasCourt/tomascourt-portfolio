@@ -4,6 +4,7 @@
 // Reflected directly in planar water via layer 1.
 
 import { BackSide, Color, Mesh, ShaderMaterial, SphereGeometry, Vector3, NoBlending } from "three";
+import { NOISE, noise } from "./noise";
 import type { Atmosphere } from "./atmosphere";
 
 const vertex = /* glsl */ `
@@ -47,35 +48,8 @@ const fragment = /* glsl */ `
   varying vec3 vDir;
 
   float hash3(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
-  float hash2(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
-  float vnoise(vec2 p) {
-    vec2 i = floor(p), f = fract(p);
-    vec2 u = f * f * (3.0 - 2.0 * f);
-    return mix(mix(hash2(i), hash2(i + vec2(1.0, 0.0)), u.x),
-               mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), u.x), u.y);
-  }
-  float fbm(vec2 p) {
-    float s = 0.0, a = 0.533;
-    for (int i = 0; i < 4; i++) { s += a * vnoise(p); p *= 2.07; a *= 0.5; }
-    return s;
-  }
-  float ridgedFbm(vec2 p) {
-    float s = 0.0, a = 0.54;
-    for (int i = 0; i < 4; i++) {
-      float n = 1.0 - abs(vnoise(p) * 2.0 - 1.0);
-      s += a * n * n;
-      p *= 2.05;
-      a *= 0.46;
-    }
-    return s;
-  }
-
-  float ridgeProfile(float az, float freq, float seed) {
-    vec2 uv = vec2(sin(az) * freq + seed, cos(az) * freq - seed * 0.6);
-    float macro = ridgedFbm(uv);
-    float soft = fbm(uv * 1.45 + seed * 1.3);
-    return mix(soft, macro, 0.58);
-  }
+  uniform sampler2D uRidges;
+  ${NOISE}
 
   void main() {
     vec3 d = normalize(vDir);
@@ -99,9 +73,10 @@ const fragment = /* glsl */ `
     float r1 = 0.0, r2 = 0.0, r3 = 0.0;
     float ridgeMax = 0.0;
     if (inland > 0.001 && h < 0.28) {
-      r1 = ridgeProfile(az, 3.4, 2.1) * 0.165 + 0.014;
-      r2 = ridgeProfile(az, 5.2, 7.4) * 0.108 + 0.008;
-      r3 = ridgeProfile(az, 7.6, 13.9) * 0.064 + 0.002;
+      vec3 ridge = textureLod(uRidges, vec2(az / 6.2831853, 0.5), 0.0).rgb;
+      r1 = ridge.x;
+      r2 = ridge.y;
+      r3 = ridge.z;
       ridgeMax = max(r1, max(r2, r3));
     }
 
@@ -128,8 +103,8 @@ const fragment = /* glsl */ `
     float cloudMask = smoothstep(0.0, 0.08, h) * (1.0 - smoothstep(0.28, 0.78, h));
     if (cloudMask > 0.005 && uNight < 0.85) {
       vec2 cp = d.xz / max(h + 0.09, 0.04) * vec2(0.75, 1.35) + vec2(uTime * 0.004, uTime * 0.002);
-      float cNoise = fbm(cp * 0.78);
-      float detailNoise = fbm(cp * 1.95 - vec2(uTime * 0.003, 0.0));
+      float cNoise = noiseAt(cp * 0.78).r;
+      float detailNoise = noiseAt(cp * 1.95 - vec2(uTime * 0.003, 0.0)).r;
       float strata = cNoise * 0.72 + detailNoise * 0.28;
       c = smoothstep(0.50, 0.84, strata);
       float rim = pow(sd, 4.5) * (1.0 - smoothstep(0.54, 0.86, strata)) * smoothstep(0.42, 0.66, strata);
@@ -151,8 +126,8 @@ const fragment = /* glsl */ `
       vec3 rel = d - uSunDir * dot(d, uSunDir);
       float rayAng = atan(dot(rel, sunUpV), dot(rel, sunRight));
       float rayFan = pow(max(0.0, sd), 3.6);
-      float raysA = fbm(vec2(rayAng * 4.2 + uTime * 0.012, sd * 2.1 - uTime * 0.018));
-      float raysB = fbm(vec2(rayAng * 9.5 - uTime * 0.009, 1.7 + h * 1.8));
+      float raysA = noiseSharp(vec2(rayAng * 4.2 + uTime * 0.012, sd * 2.1 - uTime * 0.018)).r;
+      float raysB = noiseSharp(vec2(rayAng * 9.5 - uTime * 0.009, 1.7 + h * 1.8)).r;
       float shaft = smoothstep(0.42, 0.86, raysA * 0.68 + raysB * 0.32);
       float heightFade = smoothstep(-0.02, 0.05, h) * (1.0 - smoothstep(0.28, 0.55, h));
       col += uSunColor * shaft * rayFan * heightFade * lowSun * 0.22 * (1.0 - c * 0.45);
@@ -162,7 +137,7 @@ const fragment = /* glsl */ `
     float seaward = smoothstep(1600.0, 2450.0, -cameraPosition.z);
     if (seaward > 0.005 && h > -0.04 && h < 0.09) {
       float band = exp(-pow((h - 0.008) / 0.026, 2.0));
-      float shimmer = 0.78 + 0.22 * vnoise(vec2(az * 18.0 + uTime * 0.08, h * 90.0 - uTime * 0.05));
+      float shimmer = 0.78 + 0.22 * noiseSharp(vec2(az * 18.0 + uTime * 0.08, h * 90.0 - uTime * 0.05)).r;
       vec3 shimCol = mix(uHorizon * 1.12, uSunColor * 0.85, sunUp * 0.45 * pow(sd, 2.0));
       shimCol = mix(shimCol, vec3(0.20, 0.34, 0.62), smoothstep(0.65, 1.0, uNight));
       col += shimCol * band * shimmer * seaward * mix(0.22, 0.16, uNight);
@@ -194,7 +169,7 @@ const fragment = /* glsl */ `
       float dustBand = exp(-36.0 * dust * dust);
       if (dustBand > 0.01) {
         col += vec3(0.048, 0.038, 0.088) * dustBand
-          * fbm(d.xz * 6.0) * uNight * smoothstep(0.0, 0.25, h);
+          * noiseSharp(d.xz * 6.0).r * uNight * smoothstep(0.0, 0.25, h);
       }
     }
 
@@ -213,7 +188,7 @@ const fragment = /* glsl */ `
       float m1 = inland * (1.0 - smoothstep(r1 - 0.003, r1 + 0.003, h));
       if (m1 > 0.001) {
         float hNorm1 = clamp(h / max(r1, 0.02), 0.0, 1.0);
-        float tex1 = fbm(vec2(az * 14.0 + h * 18.0, h * 34.0 + 1.3));
+        float tex1 = noiseSharp(vec2(az * 14.0 + h * 18.0, h * 34.0 + 1.3)).r;
         float snow1 = smoothstep(0.085, 0.145, h + 0.030 * (tex1 - 0.5));
         float rim1 = smoothstep(0.76, 1.0, hNorm1) * sunAzBoost * sunUp;
         vec3 rock1 = mix(skyHaze * vec3(0.68, 0.75, 0.88), skyHaze * vec3(0.56, 0.64, 0.78), tex1 * 0.65);
@@ -229,7 +204,7 @@ const fragment = /* glsl */ `
       float m2 = inland * (1.0 - smoothstep(r2 - 0.0025, r2 + 0.0025, h));
       if (m2 > 0.001) {
         float hNorm2 = clamp(h / max(r2, 0.015), 0.0, 1.0);
-        float tex2 = fbm(vec2(az * 19.0 - h * 15.0 + 5.1, h * 42.0 + 2.7));
+        float tex2 = noiseSharp(vec2(az * 19.0 - h * 15.0 + 5.1, h * 42.0 + 2.7)).r;
         float rim2 = smoothstep(0.78, 1.0, hNorm2) * sunAzBoost * sunUp;
         vec3 deep2 = mix(uZenith, skyHaze, 0.48) * vec3(0.58, 0.66, 0.78);
         vec3 ridge2 = mix(uZenith, skyHaze, 0.62) * vec3(0.72, 0.78, 0.88);
@@ -243,7 +218,7 @@ const fragment = /* glsl */ `
       float m3 = inland * (1.0 - smoothstep(r3 - 0.002, r3 + 0.002, h));
       if (m3 > 0.001) {
         float hNorm3 = clamp(h / max(r3, 0.01), 0.0, 1.0);
-        float tex3 = fbm(vec2(az * 24.0 + h * 12.0 + 9.4, h * 55.0));
+        float tex3 = noiseSharp(vec2(az * 24.0 + h * 12.0 + 9.4, h * 55.0)).r;
         float rim3 = smoothstep(0.80, 1.0, hNorm3) * sunAzBoost * sunUp;
         vec3 base3 = mix(uZenith * vec3(0.42, 0.49, 0.58), skyHaze * vec3(0.52, 0.58, 0.68), hNorm3 * 0.55 + tex3 * 0.28);
         base3 += sunTint * rim3 * 0.16;
@@ -278,6 +253,7 @@ export function createSky() {
       uStars: { value: 0 },
       uNight: { value: 0 },
       uTime: { value: 0 },
+      ...noise,
     },
   });
   const mesh = new Mesh(new SphereGeometry(1000, 48, 24), material);

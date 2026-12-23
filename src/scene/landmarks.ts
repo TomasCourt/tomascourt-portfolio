@@ -29,7 +29,6 @@ import {
   SphereGeometry,
   SRGBColorSpace,
   Texture,
-  TextureLoader,
   Vector3,
   VideoTexture,
 } from "three";
@@ -1513,18 +1512,24 @@ export class Landmarks {
       const d = sc.center.distanceTo(camPos);
       if (d < 550 && !sc.requested) {
         sc.requested = true;
-        new TextureLoader().load(sc.still, t => {
-          t.colorSpace = SRGBColorSpace;
-          // Decoding happens off the main thread here, and inside a frame otherwise.
-          const show = () => {
-            if (this.disposed) return t.dispose();
-            sc.poster = t;
-            if (sc.videoTex) return;
-            (sc.panel.material as MeshBasicMaterial).map = t;
-            this.invalidate();
-          };
-          (t.image as HTMLImageElement).decode().then(show, show);
-        });
+        const image = new Image();
+        image.src = sc.still;
+        // Decoding happens off the main thread here, and inside a frame otherwise.
+        image.decode().then(() => {
+          if (this.disposed) return;
+          // Half the size is what a screen takes from the boat, and a quarter of the upload.
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.min(640, image.naturalWidth);
+          canvas.height = Math.round((canvas.width * image.naturalHeight) / image.naturalWidth);
+          const ctx = canvas.getContext("2d")!;
+          ctx.imageSmoothingQuality = "high";
+          ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+          sc.poster = new CanvasTexture(canvas);
+          sc.poster.colorSpace = SRGBColorSpace;
+          if (sc.videoTex) return;
+          (sc.panel.material as MeshBasicMaterial).map = sc.poster;
+          this.invalidate();
+        }, () => {});
       }
       if (sc.video && d > 440) {
         const mat = sc.panel.material as MeshBasicMaterial;

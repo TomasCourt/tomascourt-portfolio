@@ -275,7 +275,7 @@ export function forestSpecies(silhouettes?: Texture): Record<FloraKey, Species> 
   const casts = (name: string, from: number, material = solid) => ({ geometry: scanGeometry(name), material, from });
   const trees = Object.fromEntries(TREES.map((key): [FloraKey, Species] => [key, {
     steps: [
-      { above: 118, parts: [
+      { above: 100, parts: [
         { geometry: scanGeometry(`${key}_trunk`), material: solid },
         { geometry: scanGeometry(`${key}_canopy`), material: canopy },
       ] },
@@ -285,11 +285,11 @@ export function forestSpecies(silhouettes?: Texture): Record<FloraKey, Species> 
   }])) as Record<(typeof TREES)[number], Species>;
   return {
     ...trees,
-    rocks: { steps: steps(solid, [130, "rocks_near"], [42, "rocks_far"], [0, "rocks_tiny"]), cast: casts("rocks_tiny", 2), shaded: true },
+    rocks: { steps: steps(solid, [64, "rocks_near"], [22, "rocks_far"], [0, "rocks_tiny"]), cast: casts("rocks_tiny", 2), shaded: true },
     log: { steps: steps(solid, [80, "log_near"], [28, "log_far"], [0, "log_tiny"]), cast: casts("log_tiny", 2), shaded: true },
-    shrub: { steps: steps(moving, [150, "shrub_near"], [60, "shrub_far"], [0, "shrub_tiny"]), shaded: true },
-    grass: { steps: steps(moving, [120, "grass_near"], [44, "grass_far"], [0, "grass_tiny"]), shaded: true },
-    rush: { steps: steps(moving, [140, "rush_near"], [52, "rush_far"], [0, "rush_tiny"]), shaded: true },
+    shrub: { steps: steps(moving, [42, "shrub_near"], [18, "shrub_far"], [0, "shrub_tiny"]), shaded: true },
+    grass: { steps: steps(moving, [38, "grass_near"], [16, "grass_far"], [0, "grass_tiny"]), shaded: true },
+    rush: { steps: steps(moving, [42, "rush_near"], [18, "rush_far"], [0, "rush_tiny"]), shaded: true },
     shade: { steps: [{ above: 0, parts: [{ geometry: shadeGeometry(), material: shade }] }] },
     cliff: { steps: steps(cliff, [250, "cliff_hero"], [80, "cliff_far"], [0, "cliff_tiny"]), cast: casts("cliff_far", 2, cliff), shaded: true, mirrored: true },
     quay: { steps: steps(solid, [110, "quay_boulder"], [0, "quay_far"]), cast: casts("quay_far", 2), shaded: true, mirrored: true },

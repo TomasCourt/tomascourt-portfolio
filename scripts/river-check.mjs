@@ -108,6 +108,7 @@ try {
   };
   globalThis.document = { createElement: () => ({ getContext: () => ctx }) };
   TextureLoader.prototype.load = () => {};
+  globalThis.Image = class { decode() { return new Promise(() => {}); } };
   const t = x => x.es || x, nameOf = t;
   const data = {
     milestones: milestones.map((m) => ({ year: nameOf(m.year), title: t(m.title) })),
