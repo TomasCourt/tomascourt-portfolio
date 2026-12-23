@@ -60,6 +60,7 @@ Para revisar la auditoría original, abrir **docs/recorrido/index.html** directa
 | `src/scripts/fold.js` | Pliega los detalles en pantallas angostas. Va incrustado en el HTML para correr antes del primer pintado. |
 | `flora.ts` en `src/scene/` | Dibuja todo lo sembrado: poses en una textura, celdas de 24 m, nivel de detalle por altura en píxeles y pasada de sombra propia. |
 | `noise.ts`, `post.ts` en `src/scene/` | Ruido horneado una vez en la GPU, y una sola pasada final con resplandor, color y grano. |
+| `src/scene/conifers.ts`, `blender/assets/conifers.py` | Araucarias y pinos modelados por reglas en Blender: dos variantes por especie y tres niveles de detalle, en `public/media/river-conifers.bin`. |
 | `scripts/lod_scans.mjs` | Agrega a `river-scans.bin` las mallas livianas. Se corre después de `bake_fab_scans.py`. |
 | `terrain.ts`, `terrain.worker.ts`, `vegetation.ts`, `wasmAssets.ts` en `src/scene/` | Mallas de terreno, dispersión ribereña, transferencia de atributos y puente con `public/wasm/river_assets.wasm`. |
 | `cpp/include/*.hpp`, `cpp/src/*.cpp`, `scripts/build-cpp.mjs` | Motor geométrico C++20 compilado a WebAssembly (`wasm32-wasi`): matemática exacta del río, botánica, arquitectura vernácula paramétrica, normales por ángulo de pliegue y oclusión ambiental (AO). |
@@ -82,6 +83,12 @@ El script `forest.py` sobrescribe `src/scene/treePack.ts`, `render_silhouettes.p
 
 ![Pino, araucaria, quillay, álamo y peumo](recorrido/Bosque.png)
 ![Granito, matorral, rama, coirón y juncos](recorrido/Ribera.png)
+
+Las araucarias y los pinos salen de otro script, que escribe `public/media/river-conifers.bin`. Con una ruta al final, además hace una lámina. Las semillas son fijas: dos corridas dan el mismo archivo.
+
+```sh
+blender --background --python blender/assets/conifers.py -- /tmp/coniferas.png
+```
 
 Los atlas en `public/media/` se leen por cuadrantes. Conservar el orden visual de izquierda a derecha, fila superior primero. En `river-ground.jpg` van pradera, granito, grava y suelo de bosque. En `river-leaves.webp` van conífera, quillay, álamo y follaje de arbusto. En `river-silhouettes.webp` van pino, araucaria, álamo y peumo/boldo/arbusto sobre fondo alfa. En `river-craft.webp` van tablones de muelle, revestimiento cálido de cabaña, mampostería de piedra y lino/papel. Mantener el canal alfa de las hojas y siluetas. Comprobar uniones, escala y parpadeo al avanzar y retroceder. Las portadas `source.webp` y `source-portrait.webp` se mantienen por separado y deben actualizarse si cambia el encuadre inicial.
 
@@ -229,6 +236,18 @@ Mismo método y mismas condiciones. «Antes» es la fase 1; el costo por cuadro 
 - Para sembrar una especie nueva: agregarla en `FLORA_KEYS` y `HEIGHT` (`flora.ts`) y describir sus niveles en `forestSpecies` (`vegetation.ts`).
 - El terreno sigue siendo lo más caro de la escena. Cada lectura de textura que se agregue a `evalGround` se paga en casi toda la pantalla.
 - El orden de dibujo importa: plantas y casas, agua profunda, terreno, orillas y al final el cielo.
+
+## Fase 3, tanda 1: araucaria y pino (propuesta)
+
+Reemplazan los pinos y las araucarias anteriores en todo el río. El follaje es geometría sólida, sin hojas transparentes, y el color va en los vértices: no agregan texturas.
+
+| | Fase 2 | Con los árboles nuevos |
+| --- | ---: | ---: |
+| Máximo de triángulos en vista, escritorio / móvil | `306.000` / `79.000` | `441.000` / `102.000` |
+| Tiempo de dibujar un cuadro, `#trayectoria` / Tecton | `1,20` / `1,36 s` | **`1,01` / `1,19 s`** |
+| Descarga adicional sin comprimir | | `338 KB` |
+
+Hay más triángulos y aun así el cuadro sale antes, porque cada capa de hojas transparentes que se superpone vuelve a pintar los mismos píxeles. En lugar de impostores hay un tercer nivel de unos 100 triángulos.
 
 ## Evidencia y límites
 

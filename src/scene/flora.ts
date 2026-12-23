@@ -33,17 +33,18 @@ const TEXELS = 4;
 
 export const FLORA_KEYS = [
   "pines", "araucaria", "leafy", "poplar", "peumo",
-  "rocks", "shrub", "log", "grass", "rush", "shade", "cliff", "quay",
+  "rocks", "shrub", "log", "grass", "rush", "shade", "cliff", "quay", "pines_b", "araucaria_b",
 ] as const;
 export type FloraKey = (typeof FLORA_KEYS)[number];
 export type Planting = { key: FloraKey; poses: Float32Array; colors: Float32Array }[];
 
 /** Height of each mesh at scale 1. It decides how many pixels a piece takes. */
 const HEIGHT: Record<FloraKey, number> = {
-  pines: 11.6, araucaria: 11.9, leafy: 10.1, poplar: 13.7, peumo: 8.9,
+  pines: 11.8, pines_b: 11.8, araucaria: 12.6, araucaria_b: 12.6, leafy: 10.1, poplar: 13.7, peumo: 8.9,
   rocks: 1.55, shrub: 1.74, log: 1.1, grass: 0.96, rush: 1.62, shade: 1.5, cliff: 2.6, quay: 1.25,
 };
-const TREES = 5;
+/** Taller than this is a tree, and there can be thousands of one in view. */
+const TREE = 8;
 
 export interface Batch {
   /** pose rows, tint and height of each piece: 16 floats */
@@ -222,7 +223,7 @@ export class Flora {
     FLORA_KEYS.forEach((key, k) => {
       const { steps, cast, mirrored, shaded } = species[key];
       this.lists[k] = steps.map(({ parts }, n) => {
-        const list = new List(k < TREES || n === steps.length - 1 ? 3072 : 1024);
+        const list = new List(HEIGHT[key] > TREE || n === steps.length - 1 ? 3072 : 1024);
         for (const part of parts) {
           const mesh = list.add(part);
           mesh.name = `${key}:${n}`;

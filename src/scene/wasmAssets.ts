@@ -3,6 +3,7 @@ import { BufferAttribute, BufferGeometry } from "three";
 import { asset } from "./assets";
 import type { Zone } from "./river";
 import { initScanPack, isScanPackReady } from "./scanPack";
+import { initConifers } from "./conifers";
 import type { Quality } from "./terrain";
 
 export const SPECIMEN_KEYS = [
@@ -106,7 +107,7 @@ async function initWasmOnly(): Promise<void> {
 export async function initWasmAssets(): Promise<void> {
   if (isWasmReady()) return;
   if (loading) return loading;
-  loading = Promise.all([initWasmOnly(), initScanPack()]).then(() => {});
+  loading = Promise.all([initWasmOnly(), initScanPack(), initConifers()]).then(() => {});
   return loading;
 }
 

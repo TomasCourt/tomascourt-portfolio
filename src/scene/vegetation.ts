@@ -14,6 +14,7 @@ import { plant, planted, type Batch, type FloraKey, type Planting, type Species,
 import { terrainZones } from "./river";
 import { createScanMaterial, scanGeometry } from "./scanPack";
 import type { Quality } from "./terrain";
+import { createConiferMaterial, coniferGeometry } from "./conifers";
 import { syncZonesToWasm, wasmScatter } from "./wasmAssets";
 
 // Matches 1:1 with Cycles orthographic tree renders in public/media/river-silhouettes.webp
@@ -106,7 +107,16 @@ function shadeGeometry(): BufferGeometry {
 
 export function scatter(quality: Quality, sMin: number, sMax: number): Planting {
   syncZonesToWasm(terrainZones());
-  return wasmScatter(quality, sMin, sMax);
+  // Two shapes of each conifer, dealt out so that neighbours differ.
+  return wasmScatter(quality, sMin, sMax).flatMap(({ key, poses, colors }): Planting => {
+    if (key !== "pines" && key !== "araucaria") return [{ key, poses, colors }];
+    const half = (odd: number) => {
+      const pick = (from: Float32Array, size: number) =>
+        from.filter((_, i) => ((Math.floor(i / size) * 7 + Math.floor(i / size / 3)) & 1) === odd);
+      return { poses: pick(poses, 16), colors: pick(colors, 3) };
+    };
+    return [{ key, ...half(0) }, { key: `${key}_b` as const, ...half(1) }];
+  });
 }
 
 interface ForestMaterials {
@@ -116,6 +126,7 @@ interface ForestMaterials {
   canopy: MeshStandardMaterial;
   card: MeshStandardMaterial;
   shade: MeshBasicMaterial;
+  tree: MeshStandardMaterial;
 }
 let forest: ForestMaterials | undefined;
 
@@ -256,7 +267,7 @@ export function forestMaterials(silhouettes?: Texture): ForestMaterials {
       .replace("#include <color_fragment>", "diffuseColor.a *= max(0.0, 1.0 - length(vDisc));");
     planted(shader);
   };
-  return (forest = { solid, cliff, moving, canopy, card, shade });
+  return (forest = { solid, cliff, moving, canopy, card, shade, tree: createConiferMaterial(breeze) });
 }
 
 /** Call with the scene: the next one needs materials bound to its own textures. */
@@ -265,11 +276,12 @@ export function disposeForest() {
   forest = undefined;
 }
 
-const TREES = ["pines", "araucaria", "leafy", "poplar", "peumo"] as const;
+const TREES = ["leafy", "poplar", "peumo"] as const;
+const CONIFERS = ["pines", "araucaria"] as const;
 
 /** What each species looks like, by how many pixels tall it is on screen. */
 export function forestSpecies(silhouettes?: Texture): Record<FloraKey, Species> {
-  const { solid, cliff, moving, canopy, card, shade } = forestMaterials(silhouettes);
+  const { solid, cliff, moving, canopy, card, shade, tree } = forestMaterials(silhouettes);
   const steps = (material: typeof solid, ...list: [above: number, name: string][]): Step[] =>
     list.map(([above, name]) => ({ above, parts: [{ geometry: scanGeometry(name), material }] }));
   const casts = (name: string, from: number, material = solid) => ({ geometry: scanGeometry(name), material, from });
@@ -283,8 +295,17 @@ export function forestSpecies(silhouettes?: Texture): Record<FloraKey, Species> 
     ],
     cast: casts(`${key}_cast`, 1),
   }])) as Record<(typeof TREES)[number], Species>;
+  const conifers = Object.fromEntries(CONIFERS.flatMap((name) => (["a", "b"] as const).map((letter): [FloraKey, Species] => {
+    const at = (level: number) => ({ geometry: coniferGeometry(`${name}_${letter}${level}`), material: tree });
+    return [letter === "a" ? name : `${name}_b`, {
+      steps: [{ above: 190, parts: [at(0)] }, { above: 76, parts: [at(1)] }, { above: 0, parts: [at(2)] }],
+      cast: { ...at(2), from: 1 },
+      shaded: true,
+    }];
+  }))) as Record<(typeof CONIFERS)[number] | "pines_b" | "araucaria_b", Species>;
   return {
     ...trees,
+    ...conifers,
     rocks: { steps: steps(solid, [64, "rocks_near"], [22, "rocks_far"], [0, "rocks_tiny"]), cast: casts("rocks_tiny", 2), shaded: true },
     log: { steps: steps(solid, [80, "log_near"], [28, "log_far"], [0, "log_tiny"]), cast: casts("log_tiny", 2), shaded: true },
     shrub: { steps: steps(moving, [42, "shrub_near"], [18, "shrub_far"], [0, "shrub_tiny"]), shaded: true },
