@@ -12,9 +12,10 @@ import {
   Vector3,
   Vector4,
 } from "three";
-import type { Atmosphere } from "./atmosphere";
+import { type Atmosphere, MOON_COLOR } from "./atmosphere";
 import { clamp, smoothstep } from "./math";
 import { frameAt, halfWidth, S_MAX, WATERFALLS, waterLevel } from "./river";
+import { SKYLINE } from "./sky";
 import type { Quality } from "./terrain";
 
 export const MAX_WATER_LIGHTS = 8;
@@ -60,7 +61,13 @@ const vertex = /* glsl */ `
 
 const fragment = /* glsl */ `
   uniform float uTime;
-  uniform vec3 uLightDir;
+  uniform vec3 uSunDir;
+  uniform vec3 uSunColor;
+  uniform float uSunI;
+  uniform vec3 uMoonDir;
+  uniform vec3 uMoonColor;
+  uniform float uMoonI;
+  uniform float uNight;
   uniform vec3 uLightColor;
   uniform float uLightI;
   uniform vec3 uZenith;
@@ -91,12 +98,45 @@ const fragment = /* glsl */ `
   uniform sampler2D uMirror;
   uniform float uReflect;
   uniform vec2 uShore;
+  ${SKYLINE}
+
+  // What the reflected sky gains around the sun or the moon.
+  vec3 halo(vec3 R, float horizonBand, vec3 dir, vec3 color, float intensity) {
+    vec2 flatR = R.xz * inversesqrt(max(dot(R.xz, R.xz), 1e-5));
+    vec2 flatL = dir.xz * inversesqrt(max(dot(dir.xz, dir.xz), 1e-5));
+    float side = pow(clamp(dot(flatR, flatL) * 0.5 + 0.5, 0.0, 1.0), 2.5);
+    float r = max(dot(R, dir), 0.0);
+    return mix(uHorizon, color, 0.42 * side) * horizonBand * (0.24 + 0.26 * side) * (0.45 + 0.55 * (1.0 - vCanyon))
+      + color * (pow(r, 14.0) * 0.26 + pow(r, 52.0) * 0.18) * intensity
+        * smoothstep(0.02, 0.24, dir.y) * smoothstep(0.0, 0.18, intensity);
+  }
+
+  // Smooth elevation-damped GGX sun/moon glints (no pop as the sun sets, moonlight <= 1.35)
+  vec3 glint(vec3 N, vec3 V, vec3 dir, vec3 color, float intensity) {
+    vec3 H = normalize(dir + V);
+    float NoH = max(dot(N, H), 0.0);
+    float NoL = max(dot(N, dir), 0.0);
+    if (NoH <= 0.62 || NoL <= 0.0) return vec3(0.0);
+    float lowAngle = smoothstep(0.04, 0.36, dir.y);
+    float nightEase = smoothstep(0.38, 0.72, uAmbient);
+    float rough = max(0.075, mix(0.115, 0.075, lowAngle)) + 0.065 * vFoam + 0.035 * vCanyon * (1.0 - lowAngle);
+    float a2 = rough * rough;
+    float denom = NoH * NoH * (a2 - 1.0) + 1.0;
+    float D = a2 / (3.14159 * denom * denom);
+    float omvh = 1.0 - max(dot(V, H), 0.0);
+    float omvh2 = omvh * omvh;
+    float Fh = 0.02 + 0.98 * (omvh2 * omvh2 * omvh);
+    float gain = mix(0.28, 0.80, lowAngle) * (1.0 - 0.58 * vCanyon * (1.0 - lowAngle)) * (1.0 - 0.72 * vFoam);
+    gain *= mix(0.36, 1.0, nightEase) * mix(1.0, smoothstep(0.02, 0.14, dir.y), nightEase);
+    float most = mix(1.35, 2.2, nightEase);
+    return min(color * intensity * min(D * Fh * NoL * gain, most), vec3(most));
+  }
 
   void main() {
     vec3 toCam = cameraPosition - vWorld;
     float dist = length(toCam);
     if (vSea > 0.5 && dist >= uFogFar) {
-      gl_FragColor = vec4(uFogColor, 1.0);
+      gl_FragColor = vec4(skyline(-toCam), 1.0);
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
       return;
@@ -138,15 +178,12 @@ const fragment = /* glsl */ `
     // (shines cleanly even when planar mirror RT is off on tier <= 2 or mobile!)
     float ry = clamp(R.y, 0.0, 1.0);
     vec3 sky = mix(uHorizon, uZenith, pow(smoothstep(0.0, 0.56, ry), 0.78));
-    vec2 rXZ = R.xz;
-    vec2 lXZ = uLightDir.xz;
-    float sunAz = dot(rXZ * inversesqrt(max(dot(rXZ, rXZ), 1e-5)), lXZ * inversesqrt(max(dot(lXZ, lXZ), 1e-5)));
-    float sunSide = pow(clamp(sunAz * 0.5 + 0.5, 0.0, 1.0), 2.5);
-    float sunElevFade = smoothstep(0.02, 0.24, uLightDir.y) * smoothstep(0.0, 0.18, uLightI);
     float horizonBand = pow(1.0 - ry, 4.2);
-    sky += mix(uHorizon, uLightColor, 0.42 * sunSide) * horizonBand * (0.24 + 0.26 * sunSide) * (0.45 + 0.55 * (1.0 - vCanyon));
-    float rSun = max(dot(R, uLightDir), 0.0);
-    sky += uLightColor * (pow(rSun, 14.0) * 0.26 + pow(rSun, 52.0) * 0.18) * min(uLightI, 1.0) * sunElevFade;
+    // Sun and moon are lit apart. One light sliding between them put a glare at sunset where
+    // there was nothing in the sky.
+    float day = uSunI / max(uSunI + uMoonI, 1e-4);
+    if (day > 0.01) sky += halo(R, horizonBand, uSunDir, uSunColor, uSunI) * day;
+    if (day < 0.99) sky += halo(R, horizonBand, uMoonDir, uMoonColor, uMoonI) * (1.0 - day);
     // Soft darkened tree/bank silhouettes reflected along valley shorelines
     float bankOcc = smoothstep(0.32, 0.96, vEdge) * (1.0 - smoothstep(0.0, 0.22, ry)) * (1.0 - vSea);
     vec3 shadowBank = uDeep * 0.42 + vec3(0.015, 0.025, 0.020) * uAmbient;
@@ -168,7 +205,7 @@ const fragment = /* glsl */ `
     // Subtle sunlit mineral shimmer in river shallows (fine wavelet sparkle, zero repeating cyan caustics)
     if (shallows > 0.02 && uLightI > 0.05 && vSea < 0.5) {
       float twinkle = pow(clamp(a.w * b.w * 2.2, 0.0, 1.0), 3.0);
-      base += mix(uShallow, uLightColor, 0.35) * twinkle * shallows * min(uLightI, 1.0) * 0.24 * sunElevFade;
+      base += mix(uShallow, uLightColor, 0.35) * twinkle * shallows * min(uLightI, 1.0) * 0.24 * smoothstep(0.02, 0.24, uSunDir.y);
     }
     vec3 col = mix(base, sky, fres);
 
@@ -181,28 +218,13 @@ const fragment = /* glsl */ `
         col = mix(col, reflected.rgb, reflected.a * uReflect * (0.42 + 0.56 * fres) * (1.0 - smoothstep(95.0, 210.0, dist)));
       }
     }
-    // Smooth elevation-damped GGX sun/moon glints (no pop as sun sets, night moonlight <= 1.35)
-    if (uLightI > 0.01) {
-      vec3 H = normalize(uLightDir + V);
-      float NoH = max(dot(N, H), 0.0);
-      float NoL = max(dot(N, uLightDir), 0.0);
-      if (NoH > 0.62 && NoL > 0.0) {
-        float lowAngle = smoothstep(0.04, 0.36, uLightDir.y);
-        float nightEase = smoothstep(0.38, 0.72, uAmbient);
-        float rough = max(0.075, mix(0.115, 0.075, lowAngle)) + 0.065 * vFoam + 0.035 * vCanyon * (1.0 - lowAngle);
-        float a2 = rough * rough;
-        float denom = NoH * NoH * (a2 - 1.0) + 1.0;
-        float D = a2 / (3.14159 * denom * denom);
-        float voH = max(dot(V, H), 0.0);
-        float omvh = 1.0 - voH;
-        float omvh2 = omvh * omvh;
-        float Fh = 0.02 + 0.98 * (omvh2 * omvh2 * omvh);
-        float glintGain = mix(0.28, 0.80, lowAngle) * (1.0 - 0.58 * vCanyon * (1.0 - lowAngle)) * (1.0 - 0.72 * vFoam);
-        glintGain *= mix(0.36, 1.0, nightEase) * mix(1.0, smoothstep(0.02, 0.14, uLightDir.y), nightEase);
-        float maxGlint = mix(1.35, 2.2, nightEase);
-        vec3 glintCol = uLightColor * uLightI * min(D * Fh * NoL * glintGain, maxGlint);
-        col += min(glintCol, vec3(maxGlint));
-      }
+    if (uSunI > 0.01) col += glint(N, V, uSunDir, uSunColor, uSunI);
+    if (uMoonI > 0.01) col += glint(N, V, uMoonDir, uMoonColor, uMoonI);
+    // The path of light under a low sun
+    float path = smoothstep(-0.02, 0.05, uSunDir.y) * (1.0 - smoothstep(0.25, 0.5, uSunDir.y));
+    if (path > 0.01) {
+      float NoH = max(dot(N, normalize(uSunDir + V)), 0.0);
+      col += uSunColor * (pow(NoH, 220.0) * 1.5 + pow(NoH, 48.0) * 0.28) * path * (1.0 - vCanyon) * (1.0 - vFoam);
     }
 
     // Crisp warm lantern & lamp reflections across twilight water
@@ -287,10 +309,16 @@ const fragment = /* glsl */ `
     float fog = clamp(1.0 - exp(-pow(fogDist / (fogSpan * 0.72), 1.35) * 1.10), 0.0, 1.0);
     fog *= smoothstep(uFogNear * 0.35, uFogNear * 1.1, dist);
     vec3 aerialCol = uFogColor;
-    if (uLightI > 0.01) {
-      float sunCos = max(dot(-V, uLightDir), 0.0);
+    // Open water fades into the sky right above it, so there is no band along the horizon.
+    float open = max(vSea, 1.0 - smoothstep(0.0, 0.4, vFlow.z));
+    if (open > 0.0) {
+      fog = mix(fog, smoothstep(uFogFar * 0.25, uFogFar * 0.98, dist), open);
+      aerialCol = mix(aerialCol, skyline(-toCam), open);
+    }
+    if (open < 1.0 && uSunI > 0.01) {
+      float sunCos = max(dot(-V, uSunDir), 0.0);
       float mie = pow(sunCos, 6.0) * 0.20 + pow(sunCos, 32.0) * 0.14;
-      aerialCol += uLightColor * min(uLightI, 1.0) * mie * 0.18;
+      aerialCol += uSunColor * min(uSunI, 1.0) * mie * 0.18 * (1.0 - open);
     }
     col = mix(col, aerialCol, fog);
     gl_FragColor = vec4(col, alpha);
@@ -365,7 +393,13 @@ export function createWaterMaterial() {
       uShore: { value: new Vector2() },
       uRipples: { value: ripples() },
       uCount: { value: 0 },
-      uLightDir: { value: new Vector3(0, 1, 0) },
+      uSunDir: { value: new Vector3(0, 1, 0) },
+      uSunColor: { value: new Color() },
+      uSunI: { value: 0 },
+      uMoonDir: { value: new Vector3(0, 1, 0) },
+      uMoonColor: { value: new Color() },
+      uMoonI: { value: 0 },
+      uNight: { value: 0 },
       uLightColor: { value: new Color() },
       uLightI: { value: 1 },
       uZenith: { value: new Color() },
@@ -385,7 +419,13 @@ export function createWaterMaterial() {
 export function updateWaterMaterial(m: ShaderMaterial, a: Atmosphere, time: number) {
   const u = m.uniforms;
   u.uTime.value = time;
-  u.uLightDir.value.copy(a.lightDir);
+  u.uSunDir.value.copy(a.sunDir);
+  u.uSunColor.value.copy(a.sun);
+  u.uSunI.value = Math.min(1.15, a.sunKeyI * 0.42);
+  u.uMoonDir.value.copy(a.moonDir);
+  u.uMoonColor.value.copy(MOON_COLOR);
+  u.uMoonI.value = a.moonKeyI * 0.42;
+  u.uNight.value = a.night;
   u.uLightColor.value.copy(a.lightColor);
   u.uLightI.value = Math.min(1.15, a.lightI * 0.42);
   u.uZenith.value.copy(a.zenith);

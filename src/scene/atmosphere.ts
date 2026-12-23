@@ -67,6 +67,9 @@ export interface Atmosphere extends Record<ColorField, Color>, Record<NumField, 
   lightDir: Vector3;
   lightColor: Color;
   lightI: number;
+  /** the same light, split between its two sources */
+  sunKeyI: number;
+  moonKeyI: number;
   /** 0..1 how lit the lamps, windows and lanterns are */
   lamps: number;
 }
@@ -79,12 +82,12 @@ export function createAtmosphere(): Atmosphere {
   a.moonDir = new Vector3();
   a.lightDir = new Vector3();
   a.lightColor = new Color();
-  a.lightI = 0;
+  a.lightI = a.sunKeyI = a.moonKeyI = 0;
   a.lamps = 0;
   return a;
 }
 
-const MOON_COLOR = new Color("#b0c9ff");
+export const MOON_COLOR = new Color("#b0c9ff");
 
 function dirFrom(elevDeg: number, azDeg: number, out: Vector3) {
   const e = (elevDeg * Math.PI) / 180;
@@ -107,13 +110,13 @@ export function sampleAtmosphere(s: number, out: Atmosphere): Atmosphere {
   // Continuous C1 crossfade between sunset sun key and moonlit key (zero binary snap or flicker)
   const sunUp = smoothstep(-3.5, 4.5, out.elev);
   const sunBlend = smoothstep(-3.0, 5.5, out.elev);
-  const sunKeyI = out.sunI * sunUp;
-  const moonKeyI = 1.05 * out.night;
+  out.sunKeyI = out.sunI * sunUp * sunBlend;
+  out.moonKeyI = 1.05 * out.night * (1 - sunBlend);
   out.lightDir.lerpVectors(out.moonDir, out.sunDir, sunBlend);
   if (out.lightDir.y < 0.10) out.lightDir.y = 0.10;
   out.lightDir.normalize();
   out.lightColor.copy(MOON_COLOR).lerp(out.sun, sunBlend);
-  out.lightI = Math.max(0.55, sunKeyI * sunBlend + moonKeyI * (1 - sunBlend));
+  out.lightI = Math.max(0.55, out.sunKeyI + out.moonKeyI);
   // Reaches ~0.90 at blue hour (night = 0.48) so lanterns & reflections sing immediately
   out.lamps = smoothstep(0.03, 0.64, out.night);
   return out;

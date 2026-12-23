@@ -15,6 +15,25 @@ const vertex = /* glsl */ `
   }
 `;
 
+/**
+ * The colour of the dome below at h = 0, for whatever has to meet the sky there. Keep both in
+ * step. It uses the same uniforms: uZenith, uHorizon, uSunDir, uSunColor and uNight.
+ */
+export const SKYLINE = /* glsl */ `
+  vec3 skyline(vec3 view) {
+    float sd = max(dot(normalize(vec3(view.x, 0.0, view.z)), uSunDir), 0.0);
+    float sunUp = smoothstep(-0.25, 0.05, uSunDir.y);
+    float mieDenom = max(1.6084 - 1.56 * sd, 0.04);
+    float miePhase = 0.3916 / (4.0 * 3.14159 * mieDenom * sqrt(mieDenom));
+    vec3 col = mix(uHorizon, uZenith, 0.022);
+    col += uSunColor * sunUp * (pow(sd * 0.5 + 0.5, 2.8) * 0.24 + min(miePhase * 0.088, 0.92)
+      + pow(sd, 6.0) * 0.20 + pow(sd, 72.0) * 0.48);
+    vec3 shimmer = mix(uHorizon * 1.12, uSunColor * 0.85, sunUp * 0.45 * sd * sd);
+    shimmer = mix(shimmer, vec3(0.20, 0.34, 0.62), smoothstep(0.65, 1.0, uNight));
+    return col + shimmer * 0.81 * smoothstep(1600.0, 2450.0, -cameraPosition.z) * mix(0.22, 0.16, uNight);
+  }
+`;
+
 const fragment = /* glsl */ `
   uniform vec3 uZenith;
   uniform vec3 uHorizon;
