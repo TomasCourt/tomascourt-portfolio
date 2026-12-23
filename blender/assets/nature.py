@@ -2,7 +2,7 @@
 
     blender --background --python blender/assets/nature.py -- [sheet.png]
 
-Writes public/media/river-nature.bin and, if asked, renders a contact sheet. The seeds are fixed, so
+Writes river-nature.bin and river-headland.bin in public/media and, if asked, renders a contact sheet. The seeds are fixed, so
 two runs give the same file. Leaves are solid geometry: transparent ones cost a GPU every layer they
 cover. Each level comes from the same rule with fewer, larger pieces.
 """
@@ -118,6 +118,10 @@ if __name__ == "__main__":
     nature = build()
     for name, shape in nature.items():
         print(f"{name:14}{len(shape.faces):6} triangles{len(shape.verts):7} vertices")
-    print("river-nature.bin", write(nature, ROOT / "public/media/river-nature.bin"), "bytes")
+    # The lighthouse stands at the end of the river: its rock can arrive once the trip has begun.
+    late = {name: shape for name, shape in nature.items() if name.startswith("headland")}
+    first = {name: shape for name, shape in nature.items() if name not in late}
+    for name, part in (("river-nature.bin", first), ("river-headland.bin", late)):
+        print(name, write(part, ROOT / "public/media" / name), "bytes")
     if args:
         sheet(nature, Path(args[0]).resolve())

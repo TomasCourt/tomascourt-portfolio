@@ -7,19 +7,31 @@ import { planted } from "./flora";
 
 const cache = new Map<string, BufferGeometry>();
 
+/** Everything but the rock under the lighthouse, which is at the far end and weighs a third of it all. */
 export async function initNature(): Promise<void> {
-  if (cache.size) return;
+  if (cache.has("rocks_a0")) return;
+  await load("/media/river-nature.bin");
+}
+
+/** The lighthouse's rock. Until it is in, a speck stands in for it. */
+export async function initHeadland(): Promise<void> {
+  const rock = cache.get("headland_a0");
+  if (rock && !rock.userData.speck) return;
+  await load("/media/river-headland.bin");
+}
+
+async function load(path: string): Promise<void> {
   const node = (globalThis as {
     process?: { versions?: { node?: string }; getBuiltinModule?: (id: string) => Record<string, (...args: any[]) => any> };
   }).process;
   if (node?.versions?.node && node.getBuiltinModule) {
     const raw: Uint8Array = node.getBuiltinModule("node:zlib").gunzipSync(
-      node.getBuiltinModule("node:fs").readFileSync("public/media/river-nature.bin"));
+      node.getBuiltinModule("node:fs").readFileSync(`public${path}`));
     return decode(raw.slice().buffer as ArrayBuffer);
   }
   if (typeof window === "undefined") return; // the worker only needs to know where they stand
-  const res = await fetch(asset("/media/river-nature.bin"));
-  if (!res.ok || !res.body) throw new Error(`Failed to fetch river-nature.bin: ${res.status}`);
+  const res = await fetch(asset(path));
+  if (!res.ok || !res.body) throw new Error(`Failed to fetch ${path}: ${res.status}`);
   decode(await new Response(res.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 }
 
@@ -65,20 +77,29 @@ function decode(buf: ArrayBuffer) {
     }
     v0 += count;
     i0 += corners;
-    const g = new BufferGeometry();
-    g.setAttribute("position", new BufferAttribute(position, 3));
-    g.setAttribute("normal", new BufferAttribute(normal, 4, true));
-    // rgb is the square root of the colour
-    g.setAttribute("color", new BufferAttribute(color, 4, true));
-    g.setIndex(new BufferAttribute(index, 1));
-    cache.set(name, g);
+    dress(name, position, normal, color, index);
   }
+}
+
+function dress(name: string, position: Float32Array, normal: Int8Array, color: Uint8Array, index: Uint16Array): BufferGeometry {
+  const g = cache.get(name) ?? new BufferGeometry();
+  g.setAttribute("position", new BufferAttribute(position, 3));
+  g.setAttribute("normal", new BufferAttribute(normal, 4, true));
+  // rgb is the square root of the colour
+  g.setAttribute("color", new BufferAttribute(color, 4, true));
+  g.setIndex(new BufferAttribute(index, 1));
+  g.userData.speck = false;
+  cache.set(name, g);
+  return g;
 }
 
 export function natureGeometry(name: string): BufferGeometry {
   const g = cache.get(name);
-  if (!g) throw new Error(`Unknown plant or stone: ${name}`);
-  return g;
+  if (g) return g;
+  if (!name.startsWith("headland")) throw new Error(`Unknown plant or stone: ${name}`);
+  const speck = dress(name, new Float32Array(9), new Int8Array(12), new Uint8Array(12), new Uint16Array([0, 1, 2]));
+  speck.userData.speck = true;
+  return speck;
 }
 
 export function createPlantMaterial(wind: { value: number }): MeshStandardMaterial {

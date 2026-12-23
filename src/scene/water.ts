@@ -350,7 +350,7 @@ const fragment = /* glsl */ `
 
 /** Until it arrives the water is flat. */
 function ripples(invalidate: () => void): Texture | null {
-  const tex = loadAtlas("/media/river-water.webp", NoColorSpace, 8, invalidate);
+  const tex = loadAtlas("/media/river-water.webp", NoColorSpace, 8, invalidate, false);
   if (tex) tex.wrapS = tex.wrapT = RepeatWrapping;
   return tex ?? null;
 }

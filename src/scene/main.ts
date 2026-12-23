@@ -17,7 +17,7 @@ import {
   DoubleSide, FrontSide, InstancedMesh, PCFShadowMap, Group, Mesh, MeshBasicMaterial, Object3D, PlaneGeometry, Texture, Material, VideoTexture,
   WebGLRenderTarget, HalfFloatType, BufferGeometry, BufferAttribute,
 } from "three";
-import { atlasesReady } from "./assets";
+import { atlasesReady, fullAtlases, sharpen } from "./assets";
 import { createAtmosphere, sampleAtmosphere } from "./atmosphere";
 import { CameraRig } from "./camera";
 import { Flora, plant, type Batch } from "./flora";
@@ -37,6 +37,7 @@ import { textureTerrain, terrainDetail, tide, terrainJobs, terrainMesh, createTe
 import { S_MIN, terrainZones, frameAt, waterLevel } from "./river";
 import { fontsReady } from "./textures";
 import { buildVegetation, breeze, deal, disposeForest, forestSpecies } from "./vegetation";
+import { initHeadland } from "./nature";
 import { initWasmAssets } from "./wasmAssets";
 import { waterRange, buildRiver, buildSea, createWaterMaterial, updateWaterMaterial, WaterLights } from "./water";
 
@@ -107,8 +108,10 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const fonts = fontsReady();
   // Ask for the atlases before the world is built: that work blocks the page, and requests made
   // after it only left once it was done.
-  let invalid = true;
+  let invalid = true, shadowS = -Infinity;
   const invalidate = () => { invalid = true; };
+  const crisp = sharpen(renderer);
+  fullAtlases(!mobile);
   const terrainMaterial = createTerrainMaterial();
   const { ground: soil, pbr: soilPbr } = textureTerrain(terrainMaterial, invalidate);
   const water = createWaterMaterial(invalidate);
@@ -120,6 +123,13 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   // Materials get their maps from the start. Adding one later means another shader.
   const flora = new Flora(forestSpecies(soil, soilPbr), mobile ? 7680 : 23040, !mobile);
   scene.add(flora.group);
+  // The rock under the lighthouse can arrive once the trip has begun, unless it begins there.
+  const headland = () => initHeadland().then(() => {
+    flora.dress("headland");
+    invalid = true;
+    shadowS = -Infinity;
+  }, () => {});
+  const near = opts.getTargetS() > 1500 ? headland() : undefined;
   const queue: { s: number; add: () => void }[] = terrainJobs(quality).map(({ s, build }) => ({
     s, add: () => addGround(terrainMesh(terrainMaterial, build(), s)),
   }));
@@ -128,7 +138,6 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const groves: [number,number][] = [];
   let ready = false;
   const pending = new Set<number>();
-  let shadowS = -Infinity;
   const redraw = (s: number) => {
     invalid = true;
     // Only stretches inside the shadow box change the shadows.
@@ -450,6 +459,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       return;
     }
     if (watching) { watching = false; invalid = true; }
+    if (ready && tier >= 2 && !queue.length && !fresh.length && crisp()) invalid = true;
     const force = invalid || queue.length > 0;
     if (!force && reduced && !hoverDirty && Math.abs(target - rig.s) < 0.01) return;
     if (!clock.due(now, active, force)) return;
@@ -763,11 +773,12 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   rig.jump(opts.getTargetS());
   rig.update(rig.s, 0, 0, reduced);
   camera.updateMatrixWorld();
-  await atlasesReady(3000);
+  await Promise.all([atlasesReady(3000), near]);
   await warmUp();
   if (remembered0 === undefined) await probe();
   last = performance.now();
   frame(last);
+  if (!near) headland();
   if (document.hidden) cancelAnimationFrame(raf);
   return {
     jump: (s: number) => rig.jump(s),

@@ -99,6 +99,7 @@ try {
   const { S_MIN, heightAt, terrainZones } = await get("river");
   const { initWasmAssets, SPECIES, PROP_KEYS, wasmHeightAt, syncZonesToWasm, wasmProp } = await get("wasmAssets");
   await initWasmAssets();
+  await (await get("nature")).initHeadland();
 
   // Canvas labels are irrelevant to projection. Avoid any real network requests.
   const ctx = {

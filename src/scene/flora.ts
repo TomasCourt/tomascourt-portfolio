@@ -154,6 +154,7 @@ export interface Species {
 class List {
   readonly pieces: InstancedBufferAttribute;
   readonly meshes: Mesh<InstancedBufferGeometry>[] = [];
+  private parts: BufferGeometry[] = [];
   count = 0;
   private lo = Infinity;
   private hi = -1;
@@ -165,15 +166,23 @@ class List {
 
   add(part: Part): Mesh<InstancedBufferGeometry> {
     const geometry = new InstancedBufferGeometry();
-    geometry.index = part.geometry.index;
-    for (const [name, a] of Object.entries(part.geometry.attributes)) geometry.setAttribute(name, a as BufferAttribute);
     geometry.setAttribute("aPiece", this.pieces);
     geometry.instanceCount = 0;
+    this.parts.push(part.geometry);
     const mesh = new Mesh(geometry, part.material);
     mesh.frustumCulled = false;
     mesh.matrixAutoUpdate = false;
     this.meshes.push(mesh);
+    this.dress();
     return mesh;
+  }
+
+  /** Takes the shape from its model, now or when a late one arrives. */
+  dress() {
+    this.meshes.forEach(({ geometry }, i) => {
+      geometry.index = this.parts[i].index;
+      for (const [name, a] of Object.entries(this.parts[i].attributes)) geometry.setAttribute(name, a as BufferAttribute);
+    });
   }
 
   push(piece: number) {
@@ -262,6 +271,13 @@ export class Flora {
       this.casts[k] = list;
       this.group.add(mesh);
     });
+  }
+
+  /** The model of this species has just arrived. */
+  dress(key: FloraKey) {
+    const k = FLORA_KEYS.indexOf(key);
+    for (const list of this.lists[k]) list.dress();
+    this.casts[k]?.dress();
   }
 
   private reserve(pieces: number) {
