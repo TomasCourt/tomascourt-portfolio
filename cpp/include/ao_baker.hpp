@@ -107,9 +107,27 @@ class AOBaker {
     tri_stamp_.assign(tri_count, 0);
     uint32_t stamp = 1;
 
+    scales_.resize(vert_count);
     for (uint32_t v = 0; v < vert_count; ++v) {
       Vec3 p{positions[v * 3 + 0], positions[v * 3 + 1], positions[v * 3 + 2]};
       Vec3 n{normals[v * 3 + 0], normals[v * 3 + 1], normals[v * 3 + 2]};
+      // The two triangles of a face share corners, one right after the other
+      const uint32_t face = v - v % 3;
+      if (face >= 3) {
+        uint32_t twin = UINT32_MAX;
+        for (uint32_t k = face - 3; k < face && twin == UINT32_MAX; ++k) {
+          bool same = true;
+          for (uint32_t c = 0; c < 3 && same; ++c) {
+            same = positions[k * 3 + c] == positions[v * 3 + c] && std::fabs(normals[k * 3 + c] - normals[v * 3 + c]) < 1e-4f;
+          }
+          if (same) twin = k;
+        }
+        if (twin != UINT32_MAX) {
+          scales_[v] = scales_[twin];
+          for (uint32_t c = 0; c < 3; ++c) colors[v * 3 + c] = std::min(1.8f, colors[v * 3 + c] * scales_[v]);
+          continue;
+        }
+      }
       Vec3 t = n.orthogonal();
       Vec3 b = n.cross(t);
       Vec3 orig = p + n * 0.03f;
@@ -131,10 +149,16 @@ class AOBaker {
             uint32_t a = cell_offsets_[cell], end = cell_offsets_[cell + 1];
             for (uint32_t k = a; k < end; ++k) {
               uint32_t tri = cell_tris_[k];
-              if (tri_stamp_[tri] != stamp) {
-                tri_stamp_[tri] = stamp;
-                cand_tris_.push_back(tri);
-              }
+              if (tri_stamp_[tri] == stamp) continue;
+              tri_stamp_[tri] = stamp;
+              // Out of reach, or behind the surface
+              const float* box = &tri_aabbs_[tri * 6];
+              if (box[0] > orig.x + r_dist || box[3] < orig.x - r_dist || box[1] > orig.y + r_dist ||
+                  box[4] < orig.y - r_dist || box[2] > orig.z + r_dist || box[5] < orig.z - r_dist) continue;
+              const float front = n.x * ((n.x > 0.0f ? box[3] : box[0]) - orig.x) +
+                                  n.y * ((n.y > 0.0f ? box[4] : box[1]) - orig.y) +
+                                  n.z * ((n.z > 0.0f ? box[5] : box[2]) - orig.z);
+              if (front > 0.0f) cand_tris_.push_back(tri);
             }
           }
         }
@@ -162,6 +186,7 @@ class AOBaker {
 
       float ao = std::clamp(1.0f - occ * 0.36f, 0.0f, 1.0f);
       float scale = min_ao + (max_ao - min_ao) * ao;
+      scales_[v] = scale;
       colors[v * 3 + 0] = std::min(1.8f, colors[v * 3 + 0] * scale);
       colors[v * 3 + 1] = std::min(1.8f, colors[v * 3 + 1] * scale);
       colors[v * 3 + 2] = std::min(1.8f, colors[v * 3 + 2] * scale);
@@ -202,6 +227,7 @@ class AOBaker {
   std::vector<float> tri_aabbs_;
   std::vector<uint32_t> tri_stamp_;
   std::vector<uint32_t> cand_tris_;
+  std::vector<float> scales_;
 };
 
 }  // namespace river

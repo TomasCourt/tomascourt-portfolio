@@ -95,7 +95,7 @@ const fragment = /* glsl */ `
       // Occlude the hard sun disc smoothly behind distant mountain ridges (prevents X-ray disc in #proyectos)
       float sunAboveRidge = smoothstep(ridgeMax - 0.004, ridgeMax + 0.016, h);
       float discVis = mix(1.0, sunAboveRidge, smoothstep(0.08, 0.45, inland));
-      col += uSunColor * smoothstep(0.99935, 0.99968, sd) * 3.2 * smoothstep(-0.02, 0.02, uSunDir.y) * discVis;
+      col += uSunColor * smoothstep(0.99935, 0.99968, sd) * 5.5 * smoothstep(-0.02, 0.02, uSunDir.y) * discVis;
     }
 
     // Dramatic backlit Patagonian cloud strata (4-octave FBM, skipped at deep night)

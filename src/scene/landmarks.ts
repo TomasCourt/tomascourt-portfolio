@@ -51,9 +51,11 @@ function propGeometry(key: PropKey, seed = 0, slope = 0, indexed = false): Buffe
   return wasmProp(key, seed, slope, indexed).geometry;
 }
 
-function addPropWindows(key: PropKey, m: Matrix4, windows: BufferGeometry[], seed = 0, slope = 0) {
-  const list = wasmProp(key, seed, slope, false).windows;
-  for (const [x, y, z, w, h, rotY] of list) {
+/** A building and its window panes, both from the same run of the engine: it takes milliseconds. */
+function addBuilding(key: PropKey, m: Matrix4, solid: BufferGeometry[], windows: BufferGeometry[], seed = 0, slope = 0) {
+  const built = wasmProp(key, seed, slope, false);
+  solid.push(built.geometry.applyMatrix4(m));
+  for (const [x, y, z, w, h, rotY] of built.windows) {
     windows.push(new PlaneGeometry(w, h).rotateY(rotY).translate(x, y, z).applyMatrix4(m));
   }
 }
@@ -225,6 +227,15 @@ function createWindowTexture(): CanvasTexture | undefined {
   return tex;
 }
 
+export interface CraftAtlas { color?: Texture; relief?: Texture }
+/** Timber, plaster, stone and tiles. Asked for before there is anything to put them on. */
+export function loadCraft(invalidate: () => void): CraftAtlas {
+  return {
+    color: loadAtlas("/media/river-craft.webp", SRGBColorSpace, 4, invalidate),
+    relief: loadAtlas("/media/river-craft-pbr.webp", NoColorSpace, 4, invalidate),
+  };
+}
+
 export class Landmarks {
   readonly group = new Group();
   readonly pickables: Pickable[] = [];
@@ -285,6 +296,7 @@ export class Landmarks {
     private lights: WaterLights,
     private quality: "high" | "low",
     private invalidate: () => void = () => {},
+    craft: CraftAtlas = loadCraft(invalidate),
   ) {
     this.group.name = "landmarks";
     this.windowMat.toneMapped = false;
@@ -295,11 +307,8 @@ export class Landmarks {
       this.windowMat.emissiveMap = this.windowTex;
       this.windowMat.needsUpdate = true;
     }
-    const redraw = () => {
-      if (!this.disposed) this.invalidate();
-    };
-    this.craftTex = loadAtlas("/media/river-craft.webp", SRGBColorSpace, 4, redraw);
-    this.craftPbrTex = loadAtlas("/media/river-craft-pbr.webp", NoColorSpace, 4, redraw);
+    this.craftTex = craft.color;
+    this.craftPbrTex = craft.relief;
     const craftUniform = { value: this.craftTex };
     const craftPbrUniform = { value: this.craftPbrTex };
     this.solid.onBeforeCompile = (shader) => {
@@ -347,18 +356,21 @@ export class Landmarks {
           );
     };
     this.solid.needsUpdate = true;
-    data.milestones.forEach((m, i) => this.milestone(i, data.milestones.length, m));
-    data.companies.forEach((c, i) => {
-      if (c.kind === "bridge") this.bridge(i, c);
-      else if (c.kind === "station") this.station(i, c);
-      else this.village(i, c);
-    });
-    data.projects.forEach((p, i) => this.lantern(i, data.projects.length, p));
-    this.drifting();
-    data.pitches.forEach((p, i) => this.screen(i, p));
-    this.lighthouse();
+  }
+
+  /** Builds one thing at a time, so that the page can answer in between. */
+  *build() {
+    const { data } = this;
+    for (const [i, m] of data.milestones.entries()) yield this.milestone(i, data.milestones.length, m);
+    for (const [i, c] of data.companies.entries()) {
+      yield c.kind === "bridge" ? this.bridge(i, c) : c.kind === "station" ? this.station(i, c) : this.village(i, c);
+    }
+    for (const [i, p] of data.projects.entries()) yield this.lantern(i, data.projects.length, p);
+    yield this.drifting();
+    for (const [i, p] of data.pitches.entries()) yield this.screen(i, p);
+    yield this.lighthouse();
     this.horizon();
-    this.rapids();
+    yield this.rapids();
     // Four paired channel marks echo the four principles in the current.
     for (let i=0;i<4;i++) {
       const s = 1650+i*36;
@@ -557,8 +569,7 @@ export class Landmarks {
     const bh = new Matrix4().multiplyMatrices(M, L);
     const stationKey = STATION_BY_ID[c.id];
     if (stationKey) {
-      solid.push(propGeometry(stationKey).applyMatrix4(bh));
-      addPropWindows(stationKey, bh, windows);
+      addBuilding(stationKey, bh, solid, windows);
     }
 
     // Well-spaced flanking Blender houses (zero Monopoly cubes, zero overlap)
@@ -577,8 +588,7 @@ export class Landmarks {
       riverMatrix(hs, hv, ground - 0.15, M);
       L.makeRotationY((side > 0 ? 0 : Math.PI) + yawJitter);
       const hm = new Matrix4().multiplyMatrices(M, L);
-      solid.push(propGeometry(hKey, seed, slope, false).applyMatrix4(hm));
-      addPropWindows(hKey, hm, windows, seed, slope);
+      addBuilding(hKey, hm, solid, windows, seed, slope);
       // Courtyard gravel apron & stone stepping curb anchoring each house to the terrace
       L.makeTranslation(0, 0.08, 0.6);
       solid.push(paint(new BoxGeometry(7.2, 0.14, 6.4), "#948a7b").applyMatrix4(L.clone().premultiply(hm)));
@@ -795,8 +805,7 @@ export class Landmarks {
     riverMatrix(s + 1, side * (R + 10.5), ground - 0.15, M);
     L.makeRotationY(side > 0 ? 0 : Math.PI);
     const cm = new Matrix4().multiplyMatrices(M, L);
-    solid.push(propGeometry("station_csiro").applyMatrix4(cm));
-    addPropWindows("station_csiro", cm, windows);
+    addBuilding("station_csiro", cm, solid, windows);
     // Dish mast beside the station deck
     riverMatrix(s - 5.2, side * (R + 9.2), ground - 0.15, M);
     solid.push(paint(new CylinderGeometry(0.12, 0.16, 4.2, 6).translate(0, 2.1, 0), "#6d6a66").applyMatrix4(M));
@@ -1250,9 +1259,8 @@ export class Landmarks {
     // Detailed Blender keeper's cottage
     L.makeRotationY(0.18).setPosition(5.8, -0.2, 2.8);
     const cm = L.clone().premultiply(M);
-    solid.push(propGeometry("lighthouse_keeper").applyMatrix4(cm));
     const windows: BufferGeometry[] = [];
-    addPropWindows("lighthouse_keeper", cm, windows);
+    addBuilding("lighthouse_keeper", cm, solid, windows);
     const lighthouseMesh = new Mesh(mergeGeometries(solid)!, this.solid);
     lighthouseMesh.name = "lighthouse-headland";
     lighthouseMesh.castShadow = true;

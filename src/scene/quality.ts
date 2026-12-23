@@ -6,7 +6,7 @@ import type { FrameWindow } from "./frameClock";
 
 /** Never chase more than 60 fps: a 144 Hz screen should not cost image quality. */
 const FASTEST = 1000 / 60;
-const KEY = "river-quality-v4";
+const KEY = "river-quality-v5";
 
 export class Governor {
   private slow = 0;

@@ -46,8 +46,8 @@ const KEYS: Key[] = [
   { s: 2400, elev: 1.6, az: 182, zenith: "#22306e", horizon: "#ff7038", ground: "#302a44", fog: "#674a76", fogNear: 150, fogFar: 950, sun: "#ff9252", sunI: 3.1, hemiSky: "#6a80c6", hemiGround: "#443a54", hemiI: 0.66, deep: "#091729", shallow: "#183044", stars: 0.36, night: 0.68, exposure: 1.5, sky: 1.05 },
   { s: 2560, elev: -4.5, az: 188, zenith: "#17224f", horizon: "#d8604c", ground: "#24243c", fog: "#4a4470", fogNear: 115, fogFar: 920, sun: "#ff8f5c", sunI: 0.55, hemiSky: "#5874b6", hemiGround: "#303248", hemiI: 0.7, deep: "#081426", shallow: "#16293d", stars: 0.62, night: 0.82, exposure: 1.42, sky: 1.0 },
   // #contacto (s=2700..2900): moonlit marine cobalt, lifted shadow detail
-  { s: 2700, elev: -14, az: 196, zenith: "#0d1838", horizon: "#263866", ground: "#161f30", fog: "#182b4d", fogNear: 115, fogFar: 940, sun: "#ff9a6a", sunI: 0, hemiSky: "#4c6ca8", hemiGround: "#243044", hemiI: 0.74, deep: "#09192e", shallow: "#172e48", stars: 0.90, night: 0.94, exposure: 1.28, sky: 1 },
-  { s: 2900, elev: -20, az: 202, zenith: "#0b1533", horizon: "#22345f", ground: "#141c2c", fog: "#182b4d", fogNear: 115, fogFar: 940, sun: "#ff9a6a", sunI: 0, hemiSky: "#4c6ca8", hemiGround: "#243044", hemiI: 0.74, deep: "#09182c", shallow: "#162c46", stars: 1, night: 1, exposure: 1.28, sky: 1 },
+  { s: 2700, elev: -14, az: 196, zenith: "#0d1838", horizon: "#263866", ground: "#161f30", fog: "#182b4d", fogNear: 115, fogFar: 940, sun: "#ff9a6a", sunI: 0, hemiSky: "#4c6ca8", hemiGround: "#243044", hemiI: 0.74, deep: "#0c2140", shallow: "#1b3858", stars: 0.90, night: 0.94, exposure: 1.28, sky: 1 },
+  { s: 2900, elev: -20, az: 202, zenith: "#0b1533", horizon: "#22345f", ground: "#141c2c", fog: "#182b4d", fogNear: 115, fogFar: 940, sun: "#ff9a6a", sunI: 0, hemiSky: "#4c6ca8", hemiGround: "#243044", hemiI: 0.74, deep: "#0c2040", shallow: "#1b3858", stars: 1, night: 1, exposure: 1.28, sky: 1 },
 ];
 
 const COLOR_FIELDS = ["zenith", "horizon", "ground", "fog", "sun", "hemiSky", "hemiGround", "deep", "shallow"] as const;

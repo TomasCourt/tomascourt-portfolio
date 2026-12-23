@@ -5,7 +5,9 @@ import { riverAudio } from "./riverAudio";
 import Lenis from "lenis";
 import "lenis/dist/lenis.css";
 import type { PickType, SceneData } from "../scene/landmarks";
+import { device, prefersStill } from "../scene/device";
 import { S } from "../scene/layout";
+import { stills } from "./stills";
 
 interface Anchor {
   y: number;
@@ -353,8 +355,6 @@ export function boot() {
     return;
   }
   const data = JSON.parse(document.getElementById("scene-data")!.textContent || "{}") as SceneData;
-  const failsafe = setTimeout(hideLoader, 12000);
-
   const onPick = (type: PickType, id: string) => {
     if (root.classList.contains("landscape")) return;
     if (type === "pitch") return openPitch(id);
@@ -363,12 +363,18 @@ export function boot() {
     scrollToEl(document.querySelector(target));
   };
 
-  import("../scene/main")
+  const place = () => sAt(window.scrollY);
+  const query = new URLSearchParams(location.search);
+  const button = document.getElementById("start-river") as HTMLButtonElement;
+  let noStills = () => {};
+  const startRiver = () => {
+    const failsafe = setTimeout(hideLoader, 12000);
+    import("../scene/main")
     .then(({ startScene }) =>
       startScene({
         canvas,
         data,
-        getTargetS: () => sAt(window.scrollY),
+        getTargetS: place,
         onPick,
         onProgress: (p) => {
           if (bar) bar.style.transform = `scaleX(${p})`;
@@ -379,6 +385,9 @@ export function boot() {
       window.addEventListener("pagehide", e => { if (!e.persisted) scene.dispose(); });
       clearTimeout(failsafe);
       root.classList.add("scene-ready");
+      root.classList.remove("still");
+      button.hidden = true;
+      noStills();
       requestAnimationFrame(hideLoader);
       if (tour) {
         let start = performance.now();
@@ -400,6 +409,27 @@ export function boot() {
       console.error("[river] scene failed", err);
       clearTimeout(failsafe);
       root.classList.add("no-webgl");
+      button.hidden = true;
+      noStills = stills(place, false);
       hideLoader();
     });
+  };
+
+  // The river moves, weighs a megabyte and needs a GPU. Whoever saves data, asked for less motion
+  // or has no GPU gets pictures, and the choice.
+  let chosen = false;
+  try { chosen = localStorage.getItem("river-3d") === "on"; } catch { /* storage may be blocked */ }
+  if (chosen || query.has("riverStats") || query.has("riverTier") || !prefersStill()) return startRiver();
+  root.classList.add("still");
+  hideLoader();
+  const { connection } = navigator as Navigator & { connection?: { saveData?: boolean } };
+  noStills = stills(place, Boolean(connection?.saveData));
+  if (!device().gpu) return;
+  button.hidden = false;
+  button.addEventListener("click", () => {
+    try { localStorage.setItem("river-3d", "on"); } catch { /* it will ask again */ }
+    button.disabled = true;
+    button.textContent = button.dataset.wait!;
+    startRiver();
+  });
 }

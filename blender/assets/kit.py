@@ -171,8 +171,8 @@ def foliage(tree, crown, rnd, skin, leaves, length, width, lift, dark, light, sp
     for i in range(leaves):
         # Even over the sphere, then shaken
         z = 1 - 2 * (i + 0.5) / leaves
-        a = i * 2.399963 + rnd.uniform(-0.35, 0.35)
-        z = max(-1.0, min(1.0, z + rnd.uniform(-0.05, 0.05)))
+        a = i * 2.399963 + rnd.uniform(-1.1, 1.1)
+        z = max(-1.0, min(1.0, z + rnd.uniform(-0.11, 0.11)))
         if z < floor and rnd.random() < 0.7:
             z = -z * rnd.uniform(0.2, 1.0)
         flat = math.sqrt(max(0.0, 1 - z * z))
@@ -184,14 +184,14 @@ def foliage(tree, crown, rnd, skin, leaves, length, width, lift, dark, light, sp
         turn = rnd.uniform(0, math.tau)
         along = unit(side * math.cos(turn) + over * math.sin(turn))
         way = unit(along * (1 - lift) + UP * lift * 1.6 + normal * spread)
-        scale = rnd.uniform(0.75, 1.25)
+        scale = rnd.uniform(0.62, 1.38)
         light_here = tone(d, far, crease)
         first = len(tree.verts)
-        tree.blade(p, way, length * scale, width * scale, dark, light, fold=rnd.uniform(0.10, 0.30), wide=0.46, roll=rnd.uniform(-0.6, 0.6))
+        tree.blade(p, way, length * scale, width * scale, dark, light, fold=rnd.uniform(0.10, 0.30), wide=0.46, roll=rnd.uniform(-1.0, 1.0))
         # Shaded as part of the mass, not as single leaves
         for v, t in zip(range(first, first + 4), (0.0, 0.42, 1.0, 0.42)):
             tree.normals[v] = unit(normal + UP * 0.22 + way * 0.18)
-            tree.colors[v] = np.clip(mix(dark, light, 0.35 + 0.65 * t) * light_here * rnd.uniform(0.94, 1.06), 0, 1)
+            tree.colors[v] = np.clip(mix(dark, light, 0.35 + 0.65 * t) * light_here * rnd.uniform(0.86, 1.12), 0, 1)
             tree.sway[v] = sway(p)
 
 

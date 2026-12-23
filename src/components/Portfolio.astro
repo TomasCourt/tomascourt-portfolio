@@ -113,6 +113,7 @@ const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title,
       <p class="hero__eyebrow">{t(profile.role)} · {profile.location}</p>
       <h1 class="hero__name">Tomás <em>Court</em></h1>
       <p class="hero__lede">{t(profile.tagline)}</p>
+      <button class="pill pill--ghost" id="start-river" type="button" data-wait={t(ui.loading)} hidden>{t(ui.start3d)}</button>
     </div>
     <div class="scroll-hint" aria-hidden="true"><span></span>{t(ui.scrollHint)}</div>
   </section>

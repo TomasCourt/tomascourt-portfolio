@@ -137,6 +137,7 @@ try {
   for (const quality of ["low", "high"]) {
     const glow = new GlowField(1200), lights = new WaterLights();
     const landmarks = new Landmarks(data, glow, lights, quality);
+    for (const _ of landmarks.build());
     const water = createWaterMaterial(), atmosphere = createAtmosphere();
     const river = buildRiver(water,quality);
     const sea = buildSea(water,quality);

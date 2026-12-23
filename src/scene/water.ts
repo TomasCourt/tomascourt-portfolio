@@ -212,6 +212,19 @@ const fragment = /* glsl */ `
       sky = mix(sky, canyonSky, vCanyon * 0.48 * (1.0 - smoothstep(0.22, 0.72, ry)));
     }
 
+    // On a strong GPU the banks and the trees are really mirrored, in place of the painted sky.
+    // The picture is a little narrower than what the ripples ask for, so it fades at its edges.
+    if (uReflect > 0.0 && dist < 260.0) {
+      vec4 mirror = uMirrorVP * vec4(vWorld, 1.0);
+      vec2 st = 0.5 + 0.5 * mirror.xy / max(mirror.w, 0.01) + g * vec2(0.30, 0.75);
+      vec2 inside = smoothstep(vec2(0.0), vec2(0.10), st) * smoothstep(vec2(0.0), vec2(0.10), 1.0 - st);
+      if (mirror.w > 0.0 && inside.x * inside.y > 0.0) {
+        vec4 reflected = texture2D(uMirror, st);
+        sky = mix(sky, reflected.rgb, reflected.a * uReflect * inside.x * inside.y * (1.0 - smoothstep(130.0, 260.0, dist)));
+        fres = min(1.0, fres + 0.05 * uReflect);
+      }
+    }
+
     // Patagonian glacial-teal / slate-navy Beer-Lambert depth absorption
     float shallows = smoothstep(0.42, 0.98, vEdge);
     float optDepth = mix(mix(2.4, 0.08, smoothstep(0.15, 1.02, vEdge)), 3.5, vSea);
@@ -228,15 +241,6 @@ const fragment = /* glsl */ `
     }
     vec3 col = mix(base, sky, fres);
 
-    // Planar reflections when enabled (tier 3)
-    if (uReflect > 0.0 && dist < 210.0) {
-      vec4 mirror = uMirrorVP * vec4(vWorld, 1.0);
-      vec2 st = 0.5 + 0.5 * mirror.xy / max(mirror.w, 0.01) + g * 0.09;
-      if (mirror.w > 0.0 && all(greaterThan(st, vec2(0))) && all(lessThan(st, vec2(1)))) {
-        vec4 reflected = texture2D(uMirror, st);
-        col = mix(col, reflected.rgb, reflected.a * uReflect * (0.42 + 0.56 * fres) * (1.0 - smoothstep(95.0, 210.0, dist)));
-      }
-    }
     if (uSunI > 0.01) col += glint(N, V, uSunDir, uSunColor, uSunI);
     if (uMoonI > 0.01) col += glint(N, V, uMoonDir, uMoonColor, uMoonI);
     // The path of light under a low sun
@@ -267,10 +271,10 @@ const fragment = /* glsl */ `
     // A line of foam where the water meets the ground, and a fainter one that the last wave left
     float edgeFoam = 0.0;
     if (vDepth < 0.9 && vSea < 0.5) {
-      float reach = vDepth + 0.045 * sin(uTime * 1.15 + p.x * 0.33 + p.y * 0.27) + (crest - 0.5) * 0.22;
-      float lace = 0.45 + 0.55 * smoothstep(0.30, 0.78, vein * 0.6 + broad * 0.4);
-      float line = (1.0 - smoothstep(0.07, 0.24, reach)) * smoothstep(-0.16, -0.02, reach);
-      float left = (1.0 - smoothstep(0.02, 0.10, abs(reach - 0.46))) * smoothstep(0.42, 0.66, vein) * 0.42;
+      float reach = vDepth + 0.045 * sin(uTime * 1.15 + p.x * 0.33 + p.y * 0.27) + (crest - 0.5) * 0.10 + (broad - 0.5) * 0.24;
+      float lace = 0.62 + 0.38 * smoothstep(0.20, 0.90, vein);
+      float line = (1.0 - smoothstep(0.02, 0.26, reach)) * smoothstep(-0.18, -0.02, reach) * 0.86;
+      float left = (1.0 - smoothstep(0.0, 0.16, abs(reach - 0.50))) * smoothstep(0.40, 0.62, broad) * 0.30;
       edgeFoam = max(line * lace, left) * mix(0.72, 1.0, calmToRapid);
     }
     float fallFoam = vFoam > 0.005 ? vFoam * smoothstep(0.18, 0.74, n * 0.85 + vein * 0.25 + vFoam * 0.32) : 0.0;

@@ -49,6 +49,7 @@ export const ui = {
   copy: { es: "Copiar correo", en: "Copy email" },
   copied: { es: "Copiado", en: "Copied" },
   loading: { es: "Preparando el río", en: "Preparing the river" },
+  start3d: { es: "Ver el río en 3D", en: "See the river in 3D" },
   langName: { es: "English", en: "Español" },
   langHref: { es: "/en/", en: "/" },
   now: { es: "Hoy", en: "Now" },

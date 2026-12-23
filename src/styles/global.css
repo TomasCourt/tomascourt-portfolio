@@ -1208,14 +1208,7 @@ button {
   display: none;
 }
 
-.no-webgl body {
-  background:
-    linear-gradient(180deg, #f3a07a 0%, #6a7fb8 8%, #3c6cb4 25%, #4a64a6 55%, #2a2c5c 75%, #0b1024 100%);
-  background-attachment: scroll;
-}
-
-.no-webgl #scene,
-.no-webgl .veil {
+.no-webgl #scene {
   display: none;
 }
 
@@ -1466,10 +1459,8 @@ body { background: linear-gradient(163deg, #293855, #ad7c72 46%, #24495b 75%, #1
       linear-gradient(to top, rgba(6, 9, 18, 0.58) 0%, rgba(6, 9, 18, 0.24) 38%, transparent 72%);
   }
   .card {
-    background: rgba(8, 12, 22, 0.82);
+    background: rgba(8, 12, 22, 0.88);
     padding: 14px 16px;
-    backdrop-filter: blur(22px) saturate(140%);
-    -webkit-backdrop-filter: blur(22px) saturate(140%);
   }
   .card--job {
     padding: 14px 16px 12px;
@@ -1505,8 +1496,16 @@ body { background: linear-gradient(163deg, #293855, #ad7c72 46%, #24495b 75%, #1
 .river-cover, .river-cover img {
   position: fixed; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none;
 }
+.river-still { opacity: 0; transition: opacity .8s ease; }
+.river-still.is-shown { opacity: 1; }
+.reduced-motion .river-still { transition: none; }
+#start-river { margin-top: 22px; pointer-events: auto; }
+html:not(.still) .hero #start-river { display: none; }
+/* A blur has to be painted again with every frame that passes behind it. */
+.plain-cards .card { background: rgba(9, 13, 24, 0.88); }
+.plain-cards :is(.card, .topbar, .chapters nav, .pill) { backdrop-filter: none; -webkit-backdrop-filter: none; }
 .scene-ready .river-cover { visibility: hidden; transition: visibility 0s .75s; }
-.reading .river-cover, .no-webgl .river-cover, .reading #sound, #return-story,
+.reading .river-cover, .reading #sound, #return-story,
 html:not(.scene-ready) #landscape, .no-webgl #landscape { display: none; }
 .landscape :is(.topbar,.rail,.veil,.skip,#story) { visibility: hidden; pointer-events: none; }
 .landscape #return-story { display: block; position: fixed; right: 20px; top: max(20px,env(safe-area-inset-top)); z-index: 40; }

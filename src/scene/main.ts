@@ -21,10 +21,11 @@ import { atlasesReady } from "./assets";
 import { createAtmosphere, sampleAtmosphere } from "./atmosphere";
 import { CameraRig } from "./camera";
 import { Flora, plant, type Batch } from "./flora";
+import { device } from "./device";
 import { FrameClock } from "./frameClock";
 import { GlowField } from "./glow";
 import { createIBL } from "./ibl";
-import { Landmarks, lighthouseV, registerZones, type PickType, type SceneData } from "./landmarks";
+import { Landmarks, lighthouseV, loadCraft, registerZones, type PickType, type SceneData } from "./landmarks";
 import { smoothstep } from "./math";
 import "./look";
 import { bakeNoise } from "./noise";
@@ -54,20 +55,21 @@ export interface SceneHandle {
 
 const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
 
-export function detectQuality(): Quality {
-  const coarse = matchMedia("(pointer: coarse)").matches;
-  const small = Math.min(screen.width, screen.height) < 700;
-  const cores = navigator.hardwareConcurrency || 4;
-  return coarse || small || cores <= 4 ? "low" : "high";
-}
+/** Lets the page answer to the reader between two pieces of work. */
+const breathe = () => new Promise<void>((r) => {
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => { port1.close(); r(); };
+  port2.postMessage(0);
+});
 
 export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const { canvas, data } = opts;
-  const quality = detectQuality();
-  const mobile = quality === "low";
-  const floor = mobile ? 0 : 1;
-  const ceiling = mobile ? 1 : 3;
-  let tier = mobile ? 1 : window.devicePixelRatio > 1.5 ? 3 : 2;
+  const params = new URLSearchParams(location.search);
+  const { phone: mobile, weak } = device();
+  const quality: Quality = mobile || weak ? "low" : "high";
+  const floor = mobile || weak ? 0 : 1;
+  const ceiling = mobile ? 2 : 3;
+  let tier = mobile || weak ? 1 : 2;
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const progress = (p: number) => opts.onProgress?.(p);
 
@@ -78,12 +80,16 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     const name = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
     return `${name} @${window.devicePixelRatio || 1}`;
   })();
-  tier = Math.max(floor, Math.min(ceiling, rememberedTier(machine) ?? tier));
+  // ?riverTier=2 holds one level, to compare or to take pictures
+  const held = params.has("riverTier") ? Math.max(0, Math.min(3, Number(params.get("riverTier")) || 0)) : undefined;
+  const remembered0 = held ?? rememberedTier(machine);
+  tier = held ?? Math.max(floor, Math.min(ceiling, remembered0 ?? tier));
   const governor = new Governor(tier, floor, ceiling);
   const gpu = new GpuTimer(renderer.getContext() as WebGL2RenderingContext);
   const limit = () => {
-    const pixels = [580000, 1296000, 1950000, 2900000][tier];
-    return Math.min(window.devicePixelRatio || 1, [1, 1, 1.25, 1.5][tier],
+    // A phone packs three dots where a computer has one, and it is held closer
+    const pixels = (mobile ? [430000, 750000, 1320000] : [580000, 1296000, 1950000, 2900000])[tier] ?? 1320000;
+    return Math.min(window.devicePixelRatio || 1, (mobile ? [1.1, 1.5, 2] : [1, 1, 1.25, 1.5])[tier] ?? 2,
       Math.sqrt(pixels / Math.max(1, innerWidth * innerHeight)));
   };
   let dpr = limit();
@@ -106,6 +112,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const terrainMaterial = createTerrainMaterial();
   const { ground: soil, pbr: soilPbr } = textureTerrain(terrainMaterial, invalidate);
   const water = createWaterMaterial(invalidate);
+  const craft = loadCraft(invalidate);
   await initWasmAssets();
   registerZones(data);
   const ground = new Group();
@@ -145,7 +152,9 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   };
   const startWorker = () => {
     if (typeof Worker === "undefined") return;
-    const centers = queue.map(j => j.s).reverse();
+    // The stretches around the reader come first
+    const from = opts.getTargetS();
+    const centers = queue.map(j => j.s).sort((a, b) => Math.abs(a - from) - Math.abs(b - from));
     // A failed worker leaves every unfinished job available for local execution.
     if (!centers.length) return;
     try {
@@ -174,20 +183,31 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     const s = (start + end) / 2;
     queue.push({ s, add: () => addGrove(buildVegetation(quality, start, end), s) });
   }
-  function prepare(s: number, initial = false) {
+  /** Builds here what the worker did not get to. One per frame: each takes tens of milliseconds. */
+  function prepare(s: number) {
     queue.sort((a, b) => Math.abs(b.s - s) - Math.abs(a.s - s));
     for (let i = queue.length - 1; i >= 0; i--) {
       const job = queue[i];
-      const distance = Math.abs(job.s - s);
-      if (initial && distance > 620) break;
-      if (pending.has(job.s) && distance > 540) continue;
+      if (pending.has(job.s) && Math.abs(job.s - s) > 540) continue;
       pending.delete(job.s);
       queue.splice(i, 1);
       job.add();
-      // One per frame. A stretch takes tens of milliseconds and there is always another frame.
-      if (!initial) break;
+      break;
     }
   }
+  /** Waits for the ground around the opening view, and takes over if the worker is not there. */
+  async function surroundings(s: number) {
+    const missing = () => queue.some((job) => Math.abs(job.s - s) <= 620);
+    const patience = performance.now() + 4000;
+    while (missing()) {
+      if (worker && performance.now() < patience) await new Promise((r) => setTimeout(r, 8));
+      else {
+        prepare(s);
+        await breathe();
+      }
+    }
+  }
+  startWorker();
   progress(0.1);
   await nextFrame();
   const river = buildRiver(water, quality);
@@ -196,14 +216,19 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const shore = frameAt(2735);
   water.uniforms.uShore.value.set(shore.x+shore.rx*(lighthouseV()+6),shore.z+shore.rz*(lighthouseV()+6));
   scene.add(sea);
-  prepare(opts.getTargetS(), true);
   await fonts;
   progress(0.75);
   await nextFrame();
 
   const glow = new GlowField(1200);
   const lights = new WaterLights();
-  const landmarks = new Landmarks(data, glow, lights, quality, invalidate);
+  const landmarks = new Landmarks(data, glow, lights, quality, invalidate, craft);
+  let slice = performance.now();
+  for (const _ of landmarks.build()) {
+    if (performance.now() - slice < 12) continue;
+    await breathe();
+    slice = performance.now();
+  }
   scene.add(landmarks.group);
   flora.add(plant(deal(landmarks.crags())));
   landmarks.group.traverse(o => {
@@ -246,6 +271,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   scene.add(hemi);
   hemi.layers.enable(1);
   let ibl = createIBL(renderer);
+  await surroundings(opts.getTargetS());
   progress(0.9);
 
   // Phones draw straight to the canvas, with its own antialiasing.
@@ -339,7 +365,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   canvas.addEventListener("webglcontextlost", onLoss);
   canvas.addEventListener("webglcontextrestored", onRestore);
   const player = document.querySelector<HTMLDialogElement>("#player");
-  const stats = new URLSearchParams(location.search).has("riverStats");
+  const stats = params.has("riverStats");
   const panel = stats ? document.createElement("div") : null;
   const observers: PerformanceObserver[] = [];
   const timings: number[] = [];
@@ -347,7 +373,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   let peakCalls = 0;
   let gpuMs: number | undefined;
   let tour: {fps:number; p95:number; peakCalls:number} | undefined;
-  const benchmarking = stats && !reduced && new URLSearchParams(location.search).has("riverTour");
+  const benchmarking = stats && !reduced && params.has("riverTour");
   let first = 0, lastReport = 0, lcp = 0, eventMax = 0, cls = 0, shiftStart = -Infinity, lastShift = -Infinity, shifts = 0;
   if (panel) {
     panel.style.cssText = "position:fixed;left:8px;bottom:8px;z-index:99;padding:7px 10px;color:white;background:#081120df;font:11px/1.5 monospace;white-space:pre;pointer-events:none";
@@ -390,9 +416,13 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     raf = requestAnimationFrame(frame);
   };
   let applied = tier, remembered = -1;
+  /** Blurring what is behind the cards costs as much as another pass over the screen. */
+  const plainCards = () => document.documentElement.classList.toggle("plain-cards", mobile || tier < 2);
+  plainCards();
   /** Before drawing, never after: resizing clears the canvas, and an empty frame was shown. */
   const applyTier = () => {
     applied = tier;
+    plainCards();
     const size = tier >= 3 ? 2048 : 1024;
     if (key.shadow.mapSize.x !== size) {
       key.shadow.mapSize.setScalar(size);
@@ -424,7 +454,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     if (!force && reduced && !hoverDirty && Math.abs(target - rig.s) < 0.01) return;
     if (!clock.due(now, active, force)) return;
     invalid = false;
-    if (!active && !reduced && governor.rise(now)) tier = governor.tier;
+    if (held === undefined && !active && !reduced && governor.rise(now)) tier = governor.tier;
     if (tier !== applied) applyTier();
     const dt = Math.max(0, Math.min(0.075, elapsed / 1000));
     last = now;
@@ -549,7 +579,6 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
       ready = true;
       first = Math.round(performance.now());
       performance.mark("river:first-frame");
-      startWorker();
       progress(1);
     }
     if (panel) {
@@ -591,6 +620,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     const measured = clock.sample(now, active);
     if (!measured) return;
     gpuMs = gpu.take();
+    if (held !== undefined) return;
     if (governor.read(measured, clock.period, now, gpuMs)) tier = governor.tier;
     else if (!governor.proven) return;
     if (tier !== remembered) rememberTier(machine, remembered = tier);
@@ -643,6 +673,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     playing.colorSpace = SRGBColorSpace;
     spare.add(new Mesh(new PlaneGeometry(), new MeshBasicMaterial({ map: playing, toneMapped: false })));
     scene.add(spare);
+    const uploaded = fresh.length;
     const shown = new Map<Object3D, boolean>();
     const culled: Object3D[] = [];
     const drawn = new Map<BufferGeometry, { start: number; count: number }>();
@@ -686,8 +717,44 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     for (const o of culled) o.frustumCulled = true;
     // Kept, hidden, so that its shaders are not freed.
     spare.visible = false;
-    fresh.length = 0; // the stretches built so far have just been uploaded
+    fresh.splice(0, uploaded); // these have just been uploaded; more may have come in the meantime
     flora.invalidate();
+  }
+
+  /**
+   * First visit: draws the opening view under the cover, up to 30 times, to find the level this
+   * machine can hold. Reading a pixel back waits for the GPU, so the time is the real one.
+   */
+  async function probe() {
+    const gl = renderer.getContext(), pixel = new Uint8Array(4);
+    const until = performance.now() + 600;
+    const cost = () => {
+      const start = performance.now();
+      if (post) post.render(scene, camera, 0);
+      else renderer.render(scene, camera);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, pixel);
+      return performance.now() - start;
+    };
+    let holds = floor, rising = true;
+    for (let frames = 0; frames < 30 && performance.now() < until; frames += 5) {
+      applyTier();
+      flora.update(camera, renderer.getDrawingBufferSize(buffer).y, tier);
+      cost(); // the first one after a change of size pays for the new buffers
+      const typical = [cost(), cost(), cost(), cost()].sort((a, b) => a - b)[1];
+      if (typical > 11) {
+        rising = false;
+        if (tier === floor) break;
+        tier--;
+        continue;
+      }
+      holds = tier;
+      if (!rising || typical > 4.5 || tier === ceiling) break;
+      tier++;
+      await breathe();
+    }
+    tier = holds;
+    governor.tier = tier;
+    applyTier();
   }
 
   // dev only: lets a test read the camera from the console
@@ -698,6 +765,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   camera.updateMatrixWorld();
   await atlasesReady(3000);
   await warmUp();
+  if (remembered0 === undefined) await probe();
   last = performance.now();
   frame(last);
   if (document.hidden) cancelAnimationFrame(raf);
