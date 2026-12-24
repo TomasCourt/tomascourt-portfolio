@@ -79,7 +79,16 @@ body {
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
-  overflow-x: hidden;
+  /* Clip, like html above. With hidden, the body scrolled on its own by the few pixels the last card
+     sits below the page before it appears, and on a phone it swallowed whole swipes. */
+  overflow-x: clip;
+}
+
+/* Without clip, hidden on the body applies to the page itself. */
+@supports not (overflow: clip) {
+  body {
+    overflow-x: hidden;
+  }
 }
 
 a {
@@ -94,6 +103,16 @@ img {
 button {
   font: inherit;
   color: inherit;
+}
+
+/* A finger resting on a picture or a link lifts it to drag it, and the page stops scrolling. */
+@media (hover: none) {
+  #story :is(img, a) {
+    -webkit-user-drag: none;
+  }
+  #story img {
+    -webkit-touch-callout: none;
+  }
 }
 
 :focus-visible {
