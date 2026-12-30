@@ -2,7 +2,7 @@
 // that belong to the crown, and colour in the vertices. None of them needs a texture of its own.
 
 import { BufferAttribute, BufferGeometry, DoubleSide, MeshStandardMaterial, type Texture } from "three";
-import { asset } from "./assets";
+import { request } from "./files";
 import { planted } from "./flora";
 
 const cache = new Map<string, BufferGeometry>();
@@ -30,7 +30,7 @@ async function load(path: string): Promise<void> {
     return decode(raw.slice().buffer as ArrayBuffer);
   }
   if (typeof window === "undefined") return; // the worker only needs to know where they stand
-  const res = await fetch(asset(path));
+  const res = await request(path);
   if (!res.ok || !res.body) throw new Error(`Failed to fetch ${path}: ${res.status}`);
   decode(await new Response(res.body.pipeThrough(new DecompressionStream("gzip"))).arrayBuffer());
 }

@@ -6,7 +6,8 @@ The Node suite exercises both quality presets, five camera aspect ratios (`360×
 
 ## Browser pass
 
-- On a cold load, check the still image and working CV link before the first 3D frame. Test both languages and a direct link to the contact section.
+- On a cold load, check that the loading screen is the first thing painted and that it leaves with the first 3D frame, with no blank or half-drawn page in between. Test both languages, a direct link to the contact section, a reload halfway down, and the ways out: a blocked `river_assets.wasm`, no JavaScript, reduced motion and a very slow network (the text shows after 20 s).
+- On a phone, swipe up and down with real touch gestures. Every swipe has to move the page.
 - Add `?riverStats&riverTour` to the root URL. The camera travels out and back over 60 seconds. Leave the tab visible. Input cancels the run. Reduced motion disables it.
 - The last line shows active frame rate, the 95th percentile frame interval and peak draw calls for sampled frames. The first frame and frames forced by loading are excluded from that sample. Values are also available in the canvas dataset. Nothing is uploaded.
 - Test a second pass on a warm device. Compare the geometry and texture counts at the same points on each pass. These counts do not measure GPU memory.

@@ -55,7 +55,7 @@ const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title,
 
 <picture class="river-cover" aria-hidden="true">
   <source media="(max-aspect-ratio: 4/5)" srcset="/media/source-portrait.webp" />
-  <img alt="" fetchpriority="high" src="/media/source.webp" />
+  <img alt="" loading="lazy" src="/media/source.webp" />
 </picture>
 <canvas id="scene" aria-hidden="true"></canvas>
 <div class="veil" aria-hidden="true"></div>
@@ -69,6 +69,7 @@ const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title,
     </svg>
     <p class="loader__label">{t(ui.loading)}</p>
     <div class="loader__bar"><span id="loader-bar"></span></div>
+    <a class="loader__skip" href="?view=read">{t(ui.reading)}</a>
   </div>
 </div>
 
@@ -121,7 +122,7 @@ const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title,
   <section class="beat" id="origen" data-s={S.origin} data-side="left">
     <article class="card card--origin reveal">
       <div class="origin__head">
-        <img class="portrait" src={profile.portrait} alt={t(ui.portraitAlt)} width="104" height="104" decoding="async" />
+        <img class="portrait" src={profile.portrait} alt={t(ui.portraitAlt)} width="104" height="104" loading="lazy" decoding="async" />
         <div>
           <p class="kicker">{t(chapters.origin.kicker)}</p>
           <h2>{t(chapters.origin.title)}</h2>
@@ -382,5 +383,8 @@ const pitchJson = Object.fromEntries(pitches.map((p) => [p.id, { title: p.title,
 
 <script>
   import { boot } from "../scripts/app";
-  boot();
+  boot().catch((error) => {
+    document.documentElement.classList.remove("loading");
+    throw error;
+  });
 </script>

@@ -145,19 +145,41 @@ button {
 
 /* ----------------------------------------------------------------- loader */
 
+/* Covers everything until the river has drawn its first picture. `loading` is on <html> from the
+   first paint (Base.astro) and app.ts takes it away. */
 .loader {
   position: fixed;
-  z-index: 10;
-  bottom: 2svh;
-  left: 50%;
-  transform: translateX(-50%);
-  pointer-events: none;
-  transition: opacity 0.4s ease, visibility 0.4s;
-}
-
-.loader.is-done {
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(90% 70% at 50% 42%, #1c2947, transparent), var(--bg);
   opacity: 0;
   visibility: hidden;
+  transition: opacity 0.7s ease, visibility 0.7s;
+}
+
+.loading .loader {
+  opacity: 1;
+  visibility: visible;
+}
+
+.loading {
+  overflow: hidden;
+}
+
+/* Laid out, so that nothing moves when it shows, but neither painted nor reachable with the keyboard. */
+.loading :is(.skip, .topbar, .rail, .veil, #story) {
+  visibility: hidden;
+}
+
+/* Not even downloaded, unless the river fails or takes too long. */
+.loading .river-cover {
+  display: none;
+}
+
+.loading #scene {
+  transition: none;
 }
 
 .loader__inner {
@@ -176,20 +198,8 @@ button {
   stroke-linejoin: round;
 }
 
-.loader__mark path:nth-child(1),
 .loader__mark path:nth-child(2) {
-  animation: flow 2.4s ease-in-out infinite;
-}
-
-.loader__mark path:nth-child(2) {
-  animation-delay: 0.4s;
   opacity: 0.6;
-}
-
-@keyframes flow {
-  50% {
-    transform: translateX(3px);
-  }
 }
 
 .loader__label {
@@ -201,11 +211,45 @@ button {
 }
 
 .loader__bar {
+  position: relative;
   width: 180px;
   height: 2px;
   background: rgba(255, 255, 255, 0.12);
   border-radius: 2px;
   overflow: hidden;
+}
+
+/* Moves on its own while the page is busy, so that the wait never looks frozen. */
+.loader__bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.55), transparent);
+  animation: current 1.6s linear infinite;
+}
+
+@keyframes current {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+
+/* A way out for a slow connection. It only shows up when the wait is long. */
+.loader__skip {
+  padding: 10px;
+  font-size: 14px;
+  color: var(--ink-faint);
+  animation: late 0.6s ease 6s both;
+}
+
+@keyframes late {
+  from {
+    opacity: 0;
+    visibility: hidden;
+  }
 }
 
 .loader__bar span {
@@ -1403,13 +1447,9 @@ button {
   }
 }
 
-/* The text and CV remain usable during shader compilation. */
 body { background: linear-gradient(163deg, #293855, #ad7c72 46%, #24495b 75%, #112033) fixed; }
 #scene { opacity: 0; transition: opacity .65s ease; }
 .scene-ready #scene { opacity: 1; }
-.loader .loader__mark, .loader .loader__label { position: absolute; clip-path: inset(50%); }
-.loader__inner { gap: 0; }
-.loader .loader__bar { width: 112px; }
 .hero__lede, .hero__eyebrow { text-wrap: balance; }
 .card h2, .card h3, .scroll-hint { text-wrap: balance; }
 .topbar__actions { align-items: center; }
