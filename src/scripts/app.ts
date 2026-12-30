@@ -14,10 +14,20 @@ interface Anchor {
   s: number;
 }
 
+/** Once what is already there is on the screen: preparing the GPU holds everything, this included. */
+const painted = () => new Promise<void>((resolve) => requestAnimationFrame(() => {
+  setTimeout(resolve, 400);
+  try {
+    new PerformanceObserver(() => resolve()).observe({ type: "paint", buffered: true });
+  } catch { /* the clock will do */ }
+}));
+
 const clamp = (x: number, a: number, b: number) => Math.min(b, Math.max(a, x));
 
-export function boot() {
+export async function boot() {
   const root = document.documentElement;
+  clearTimeout((window as { loadingGuard?: number }).loadingGuard);
+  if (root.classList.contains("loading")) await painted(); // a tab in the background waits here
   const reading = new URLSearchParams(location.search).get("view") === "read";
   const chapters = document.querySelector<HTMLDetailsElement>(".chapters")!;
   const mode = chapters.querySelector<HTMLAnchorElement>(".reading-link")!;
@@ -334,7 +344,7 @@ export function boot() {
       buildAnchors();
       const y = entry.id === "top" ? 0 : clamp(sectionCenter(entry),0,maxScroll);
       window.scrollTo(0,y);
-      if (lenis) lenis.scrollTo(y,{immediate:true});
+      if (lenis) lenis.scrollTo(y,{immediate:true,force:true});
     };
     align();
     const initialY = window.scrollY;
@@ -345,15 +355,16 @@ export function boot() {
   // the 3D river
   const loader = document.getElementById("loader")!;
   const bar = document.getElementById("loader-bar");
-  const hideLoader = () => {
-    loader.classList.add("is-done");
+  /** Uncovers the page. */
+  const arrive = () => {
+    if (!root.classList.contains("loading")) return;
+    root.classList.remove("loading");
+    lenis?.start();
     setTimeout(() => loader.remove(), 900);
   };
   const canvas = document.getElementById("scene") as HTMLCanvasElement;
-  if (reading) {
-    hideLoader();
-    return;
-  }
+  if (reading) return arrive();
+  if (root.classList.contains("loading")) lenis?.stop();
   const data = JSON.parse(document.getElementById("scene-data")!.textContent || "{}") as SceneData;
   const onPick = (type: PickType, id: string) => {
     if (root.classList.contains("landscape")) return;
@@ -368,7 +379,9 @@ export function boot() {
   const button = document.getElementById("start-river") as HTMLButtonElement;
   let noStills = () => {};
   const startRiver = () => {
-    const failsafe = setTimeout(hideLoader, 12000);
+    // 20 s after opening the page, better the text over a picture than more waiting. The river
+    // still comes in when it is ready. A tab that was in the background gets a few seconds.
+    const failsafe = setTimeout(arrive, Math.max(6000, 20000 - performance.now()));
     import("../scene/main")
     .then(({ startScene }) =>
       startScene({
@@ -384,11 +397,12 @@ export function boot() {
     .then((scene) => {
       window.addEventListener("pagehide", e => { if (!e.persisted) scene.dispose(); });
       clearTimeout(failsafe);
+      if (root.classList.contains("loading")) document.querySelector(".river-cover")!.remove();
       root.classList.add("scene-ready");
       root.classList.remove("still");
       button.hidden = true;
       noStills();
-      requestAnimationFrame(hideLoader);
+      requestAnimationFrame(arrive);
       if (tour) {
         let start = performance.now();
         const cancel = new AbortController();
@@ -411,7 +425,7 @@ export function boot() {
       root.classList.add("no-webgl");
       button.hidden = true;
       noStills = stills(place, false);
-      hideLoader();
+      arrive();
     });
   };
 
@@ -419,9 +433,10 @@ export function boot() {
   // or has no GPU gets pictures, and the choice.
   let chosen = false;
   try { chosen = localStorage.getItem("river-3d") === "on"; } catch { /* storage may be blocked */ }
+  await painted();
   if (chosen || query.has("riverStats") || query.has("riverTier") || !prefersStill()) return startRiver();
   root.classList.add("still");
-  hideLoader();
+  arrive();
   const { connection } = navigator as Navigator & { connection?: { saveData?: boolean } };
   noStills = stills(place, Boolean(connection?.saveData));
   if (!device().gpu) return;

@@ -99,6 +99,8 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.toneMapping = AgXToneMapping;
   renderer.toneMappingExposure = 1.05;
+  // Reading each shader's log back waits for the GPU.
+  renderer.debug.checkShaderErrors = import.meta.env.DEV;
 
   let dropNoise = bakeNoise(renderer, mobile ? 512 : 1024);
   const scene = new Scene();
@@ -116,6 +118,48 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   const { ground: soil, pbr: soilPbr } = textureTerrain(terrainMaterial, invalidate);
   const water = createWaterMaterial(invalidate);
   const craft = loadCraft(invalidate);
+
+  // None of this needs what is being downloaded.
+  const sky = createSky();
+  sky.layers.enable(1);
+  scene.add(sky);
+
+  const key = new DirectionalLight(0xffffff, 2);
+  key.layers.enable(1);
+  scene.add(key, key.target);
+  // Only nearby casters enter the sun pass. Snap its origin to avoid crawl.
+  renderer.shadowMap.enabled = !mobile;
+  renderer.shadowMap.type = PCFShadowMap;
+  renderer.shadowMap.autoUpdate = false;
+  key.shadow.mapSize.setScalar(tier >= 3 ? 2048 : 1024);
+  Object.assign(key.shadow.camera, { left: -54, right: 54, top: 54, bottom: -54, near: 1, far: 850 });
+  key.shadow.camera.updateProjectionMatrix();
+  key.shadow.normalBias = 0.08;
+  key.shadow.bias = -0.00025;
+  key.shadow.intensity = 0.86;
+  // Never toggled. Dropping the shadow at nightfall recompiled every lit material in one frame;
+  // its intensity already reaches zero before that.
+  key.castShadow = !mobile;
+  const hemi = new HemisphereLight(0xffffff, 0x444444, 1);
+  scene.add(hemi);
+  hemi.layers.enable(1);
+  const atmo = createAtmosphere();
+  let ibl = createIBL(renderer, opts.getTargetS());
+  // Phones draw straight to the canvas, with its own antialiasing.
+  const post = !mobile && renderer.extensions.has("EXT_color_buffer_float") ? new Post(renderer) : null;
+  /** Shaders depend on the buffer drawn into: half floats on a computer, the canvas on a phone.
+      A few pixels are enough either way. */
+  const stage = post ? new WebGLRenderTarget(4, 4, { type: HalfFloatType }) : null;
+  /** Builds every shader the scene needs so far. It does not hold the page: resolves when they are in. */
+  const compile = () => {
+    ibl.update(scene, opts.getTargetS(), sampleAtmosphere(opts.getTargetS(), atmo), hemi);
+    renderer.setRenderTarget(stage);
+    const built = renderer.compileAsync(scene, camera).catch(() => {});
+    renderer.setRenderTarget(null);
+    return built;
+  };
+  const finishing = post?.compile(camera).catch(() => {});
+
   await initWasmAssets();
   registerZones(data);
   const ground = new Group();
@@ -217,7 +261,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     }
   }
   startWorker();
-  progress(0.1);
+  progress(0.35);
   await nextFrame();
   const river = buildRiver(water, quality);
   scene.add(river);
@@ -226,27 +270,36 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   water.uniforms.uShore.value.set(shore.x+shore.rx*(lighthouseV()+6),shore.z+shore.rz*(lighthouseV()+6));
   scene.add(sea);
   await fonts;
-  progress(0.75);
+  progress(0.5);
   await nextFrame();
 
   const glow = new GlowField(1200);
   const lights = new WaterLights();
   const landmarks = new Landmarks(data, glow, lights, quality, invalidate, craft);
-  let slice = performance.now();
-  for (const _ of landmarks.build()) {
-    if (performance.now() - slice < 12) continue;
-    await breathe();
-    slice = performance.now();
-  }
   scene.add(landmarks.group);
-  flora.add(plant(deal(landmarks.crags())));
-  landmarks.group.traverse(o => {
+  const sunlit = () => landmarks.group.traverse(o => {
     if (o instanceof Mesh && !o.material.transparent && !(o instanceof InstancedMesh)) {
       o.layers.enable(1);
       o.castShadow = true;
       o.receiveShadow = true;
     }
   });
+  let slice = performance.now(), begun = false;
+  for (const _ of landmarks.build()) {
+    if (performance.now() - slice < 12) continue;
+    await breathe();
+    // With the first stretch of ground in, almost every material is on stage. The GPU builds the
+    // shaders while the rest of the landmarks go up.
+    if (!begun && ground.children.length) {
+      begun = true;
+      sunlit();
+      void compile();
+      progress(0.65);
+    }
+    slice = performance.now();
+  }
+  sunlit();
+  flora.add(plant(deal(landmarks.crags())));
   const reflection = new WebGLRenderTarget(1,1);
   const reflected = new PerspectiveCamera();
   reflected.layers.set(1);
@@ -256,38 +309,10 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
   scene.add(glow.points);
   const particles = new Particles(quality);
   scene.add(particles.group);
-  const sky = createSky();
-  sky.layers.enable(1);
-  scene.add(sky);
-
-  const key = new DirectionalLight(0xffffff, 2);
-  key.layers.enable(1);
-  scene.add(key, key.target);
-  // Only nearby casters enter the sun pass. Snap its origin to avoid crawl.
-  renderer.shadowMap.enabled = !mobile;
-  renderer.shadowMap.type = PCFShadowMap;
-  renderer.shadowMap.autoUpdate = false;
-  key.shadow.mapSize.setScalar(tier >= 3 ? 2048 : 1024);
-  Object.assign(key.shadow.camera, { left: -54, right: 54, top: 54, bottom: -54, near: 1, far: 850 });
-  key.shadow.camera.updateProjectionMatrix();
-  key.shadow.normalBias = 0.08;
-  key.shadow.bias = -0.00025;
-  key.shadow.intensity = 0.86;
-  // Never toggled. Dropping the shadow at nightfall recompiled every lit material in one frame;
-  // its intensity already reaches zero before that.
-  key.castShadow = !mobile;
-  const hemi = new HemisphereLight(0xffffff, 0x444444, 1);
-  scene.add(hemi);
-  hemi.layers.enable(1);
-  let ibl = createIBL(renderer);
   await surroundings(opts.getTargetS());
-  progress(0.9);
-
-  // Phones draw straight to the canvas, with its own antialiasing.
-  const post = !mobile && renderer.extensions.has("EXT_color_buffer_float") ? new Post(renderer) : null;
+  progress(0.8);
 
   const rig = new CameraRig(camera, landmarks.pois);
-  const atmo = createAtmosphere();
 
   let drawn = "";
   const resize = () => {
@@ -363,7 +388,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     lost = false;
     // Everything else is uploaded again on demand, but these were drawn once on the old context.
     ibl.dispose();
-    ibl = createIBL(renderer);
+    ibl = createIBL(renderer, rig.s);
     dropNoise();
     dropNoise = bakeNoise(renderer, mobile ? 512 : 1024);
     shadowS = -Infinity;
@@ -469,6 +494,7 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
     const dt = Math.max(0, Math.min(0.075, elapsed / 1000));
     last = now;
     if (!reduced) time += dt;
+    if (ready) ibl.advance();
     renderer.info.reset();
     rig.update(target, dt, time, reduced);
     if (ready && queue.length) prepare(rig.s);
@@ -673,10 +699,8 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
    * shows up as a frozen frame halfway down the river: one shader can take over 100 ms.
    */
   async function warmUp() {
-    // Shaders depend on the lights, the environment, the shadows and the buffer drawn into, so
-    // the scene has to be in the state it will be drawn in.
-    sampleAtmosphere(rig.s, atmo);
-    ibl.update(scene, rig.s, atmo, hemi);
+    // Shaders depend on the lights, the environment and the shadows, so the scene has to be in the
+    // state it will be drawn in.
     // Something that only exists further down: a playing screen.
     const spare = new Group();
     const playing = new VideoTexture(document.createElement("video"));
@@ -704,23 +728,18 @@ export async function startScene(opts: SceneOptions): Promise<SceneHandle> {
         o.count = Math.min(1, o.count);
       }
     });
-    // The scene is drawn to half floats on a computer and straight to the canvas on a phone.
-    // A few pixels are enough either way.
-    const target = post ? new WebGLRenderTarget(4, 4, { type: HalfFloatType }) : null;
-    renderer.setRenderTarget(target);
-    const compiled = renderer.compileAsync(scene, camera).catch(() => {});
-    renderer.setRenderTarget(null);
+    const compiled = Promise.all([compile(), finishing]);
     await Promise.race([compiled, new Promise(resolve => setTimeout(resolve, 6000))]);
     if (!mobile) spare.add(shadowCasters());
     // Drawing is what uploads the buffers and builds the shadow shaders.
     renderer.shadowMap.needsUpdate = !mobile;
-    renderer.setRenderTarget(target);
+    renderer.setRenderTarget(stage);
     renderer.setScissor(0, 0, 4, 4);
     renderer.setScissorTest(true);
     renderer.render(scene, camera);
     renderer.setScissorTest(false);
     renderer.setRenderTarget(null);
-    target?.dispose();
+    stage?.dispose();
     for (const [o, visible] of shown) o.visible = visible;
     for (const [geometry, { start, count }] of drawn) geometry.setDrawRange(start, count);
     for (const [mesh, count] of instances) mesh.count = count;

@@ -1,15 +1,7 @@
-// Where the scene's files come from. Everything in public/ keeps its name between deploys and is
-// cached for a day, so a new script could meet an old atlas or an old wasm. The build stamps each
-// file's content hash (see astro.config.mjs) and the address changes only when the file does.
+// The scene's atlases: a small copy first, the full one once the river is running.
 
 import { Box2, ImageLoader, Texture, Vector2, type ColorSpace, type WebGLRenderer } from "three";
-
-declare const __ASSET_HASHES__: Record<string, string> | undefined;
-
-export function asset(path: string): string {
-  const hash = typeof __ASSET_HASHES__ === "undefined" ? undefined : __ASSET_HASHES__[path];
-  return hash ? `${path}?v=${hash}` : path;
-}
+import { asset, request } from "./files";
 
 const loads: Promise<void>[] = [];
 const blurred: { tex: Texture; path: string }[] = [];
@@ -22,7 +14,7 @@ export function fullAtlases(yes: boolean) {
 }
 
 const bitmap = async (path: string, side?: number) => {
-  const res = await fetch(asset(path));
+  const res = await request(path);
   if (!res.ok) throw new Error(`Failed to fetch ${path}: ${res.status}`);
   return createImageBitmap(await res.blob(), {
     imageOrientation: "flipY", premultiplyAlpha: "none", colorSpaceConversion: "none",

@@ -32,11 +32,13 @@ Tomás Court's portfolio: a scroll-driven trip down a river in 3D. The river sta
   - `camera.ts`: the boat camera.
   - `main.ts`: bootstrap, shader warm-up, render loop and picking.
   - `quality.ts`: picks the quality level from frame and GPU times.
-  - `assets.ts`: atlas and wasm downloads, with content hashes. Load scene files through it. It opens with half-size atlases and brings in the full ones later.
+  - `files.ts`: addresses of the scene's files, with content hashes, and the list the opening view needs. Load scene files through its `request`: the page's head has already asked for that list.
+  - `assets.ts`: the atlases. It opens with half-size ones and brings in the full ones later.
   - `flora.ts`: draws everything planted, with its level of detail. `vegetation.ts` describes the species.
   - `nature.ts`: reads the plants and stones modelled by `blender/assets/nature.py`, and holds their materials.
   - `device.ts`: what the device is, and when to show pictures instead of the 3D river.
   - `noise.ts`, `post.ts`, `look.ts`: noise baked once, the single pass that finishes the picture, and its colour curve.
+- Loading screen: an inline script in `Base.astro` puts `loading` on `<html>` before the first paint and starts every download. `app.ts` takes it away with the first 3D picture, if the scene fails, or 20 s after opening the page. While it is on, the page is covered and does not scroll.
 - `src/scripts/stills.ts` swaps the fixed pictures by chapter for readers who prefer less motion, save data or have no GPU.
 - `docs/rio-de-tomas.md` has the commands to rebuild the models, the water and the atlases, and the measurements. Every material must exist before `warmUp`, or a shader compiles mid-trip and freezes a frame.
 - `/?riverTier=0..3` holds a quality level. `/?riverStats&riverTour` measures the machine it runs on.

@@ -19,6 +19,13 @@ export async function fontsReady() {
 function fitText(ctx: CanvasRenderingContext2D, text: string, font: (px: number) => string, maxW: number, startPx: number) {
   let px = startPx;
   ctx.font = font(px);
+  // Width grows with size, so one measure says about how many steps down it is. Each measure at a
+  // new size costs a millisecond.
+  const steps = Math.ceil((startPx - (startPx * maxW) / ctx.measureText(text).width) / 4) - 1;
+  if (steps > 0) {
+    px -= 4 * Math.min(steps, Math.floor((startPx - 18) / 4));
+    ctx.font = font(px);
+  }
   while (ctx.measureText(text).width > maxW && px > 18) {
     px -= 4;
     ctx.font = font(px);

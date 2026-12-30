@@ -2,12 +2,15 @@
 // pass over the screen. As separate passes they cost two more full-size half-float copies.
 
 import {
+  BufferGeometry,
+  Float32BufferAttribute,
   HalfFloatType,
+  Mesh,
+  Scene,
   ShaderMaterial,
   Vector2,
   WebGLRenderTarget,
   type Camera,
-  type Scene,
   type Texture,
   type WebGLRenderer,
 } from "three";
@@ -42,6 +45,10 @@ class Glow extends UnrealBloomPass {
     mix.bloomStrength.value = this.strength;
     mix.bloomRadius.value = this.radius;
     return pass(this.compositeMaterial, this.renderTargetsHorizontal[0]);
+  }
+
+  get materials(): ShaderMaterial[] {
+    return [this.materialHighPassFilter, ...this.separableBlurMaterials, this.compositeMaterial];
   }
 
   dispose() {
@@ -101,6 +108,25 @@ export class Post {
   setSize(width: number, height: number, dpr: number) {
     this.target.setSize(Math.round(width * dpr), Math.round(height * dpr));
     this.glow.setSize(Math.round(width / 2), Math.round(height / 2));
+  }
+
+  /** Builds its shaders all at once, off to the side. The first picture waited for them one by one. */
+  async compile(camera: Camera) {
+    const { renderer } = this;
+    // Same attributes as the triangle they are drawn with, or it would be another shader
+    const shape = new BufferGeometry();
+    shape.setAttribute("position", new Float32BufferAttribute([-1, 3, 0, -1, -1, 0, 3, -1, 0], 3));
+    shape.setAttribute("uv", new Float32BufferAttribute([0, 2, 0, 0, 2, 0], 2));
+    const build = (materials: ShaderMaterial[], target: WebGLRenderTarget | null) => {
+      const scene = new Scene();
+      for (const material of materials) scene.add(new Mesh(shape, material));
+      renderer.setRenderTarget(target);
+      return renderer.compileAsync(scene, camera);
+    };
+    await Promise.all([
+      build(this.glow.materials, this.glow.renderTargetBright),
+      build([this.quad.material as ShaderMaterial], null),
+    ]);
   }
 
   render(scene: Scene, camera: Camera, time: number) {

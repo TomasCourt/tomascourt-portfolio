@@ -275,6 +275,22 @@ Compilación de producción en un portátil con dos GPU, Chromium a `1440×900`,
 
 Es una corrida por equipo, así que sirve como orden de magnitud. Faltan un iPhone y un Android físicos.
 
+## Arranque (30 de diciembre de 2026)
+
+La página muestra una pantalla de carga desde la primera pintura hasta el primer cuadro del río. Tiempo hasta ese cuadro, con el navegador ya abierto y shaders que el controlador nunca vio, alternando versión anterior y nueva en el mismo portátil. Mediana de 4 rondas en escritorio y 7 en móvil.
+
+| | Antes | Después |
+| --- | ---: | ---: |
+| AMD Radeon integrada, `1440×900` | `4,5 s` | **`3,1 s`** |
+| RTX 3050 Laptop, `1440×900` | `3,3 s` | **`2,5 s`** |
+| Móvil simulado, `390×844`, 4G (9 Mbps, 150 ms) y CPU 4 veces más lenta | `6,0 s` | **`4,4 s`** |
+
+- Un solo contexto WebGL. `device()` abría otro solo para preguntar el nombre de la GPU.
+- Los archivos de la vista inicial y los dos scripts de la escena se piden desde el `<head>`. `scripts/scene-scripts.mjs` escribe ahí los nombres de los scripts al terminar la compilación.
+- La GPU compila los shaders mientras se construyen los hitos, y los del posproceso van en la misma tanda. Lo que se agregue a la escena antes de `compile()` tiene que estar en su estado final: otra luz u otra sombra es otro shader.
+- De los ocho cielos de `ibl.ts` solo se hace el de la vista inicial. Los demás salen de a uno por cuadro con el río andando.
+- Lo que más pesa ahora en un teléfono es construir los hitos, sobre todo el sombreado de las casas en C++ (`finalize`).
+
 ## Evidencia y límites
 
 - Astro `7.4.14` y Three.js `0.187.0`. El Wasm versionado se compiló con Zig `0.17.1`; las cifras de la rama experimental son de Zig `0.14.0`.

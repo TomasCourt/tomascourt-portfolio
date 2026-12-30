@@ -7,6 +7,7 @@ import fraunces from "@fontsource-variable/fraunces/files/fraunces-latin-wght-no
 import frauncesItalic from "@fontsource-variable/fraunces/files/fraunces-latin-wght-italic.woff2?url";
 import geist from "@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?url";
 import { profile, ui, type Lang } from "../content/site";
+import { OPENING } from "../scene/files";
 
 interface Props {
   lang: Lang;
@@ -60,6 +61,28 @@ const person = {
     <meta name="twitter:description" content={description} />
     <meta name="twitter:image" content={ogImage} />
     <script type="application/ld+json" set:html={JSON.stringify(person)} />
+    <script is:inline define:vars={{ OPENING }}>
+      // The loading screen is there from the first paint, for whoever is going to see the river in 3D.
+      // app.ts takes it away when the river is ready. If that script never arrives, this does.
+      {
+        const c = navigator.connection || {}, q = location.search;
+        let chosen = false;
+        try { chosen = localStorage.getItem("river-3d") === "on"; } catch {}
+        const light = c.saveData || /2g/.test(c.effectiveType || "") || matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (!/[?&]view=read/.test(q) && (chosen || /river(Stats|Tier)/.test(q) || !light)) {
+          const { classList } = document.documentElement;
+          classList.add("loading");
+          window.loadingGuard = setTimeout(() => classList.remove("loading"), 15000);
+          // Everything travels at once, instead of each thing asking for the next one.
+          // The build writes the names of the scripts here (scripts/scene-scripts.mjs).
+          for (const href of "__SCENE_SCRIPTS__".split(" ")) if (href.startsWith("/")) {
+            document.head.append(Object.assign(document.createElement("link"), { rel: "modulepreload", href }));
+          }
+          window.early = {};
+          for (const url of OPENING) (window.early[url] = fetch(url)).catch(() => {});
+        }
+      }
+    </script>
   </head>
   <body>
     <slot />

@@ -1,4 +1,5 @@
-// Dynamic time-of-day Image-Based Lighting (PMREM cubemaps precomputed once from atmosphere keyframes).
+// Dynamic time-of-day Image-Based Lighting: PMREM cubemaps from atmosphere keyframes. The one for the
+// opening view is made first; the rest, once the river is running.
 
 import {
   BackSide,
@@ -18,6 +19,8 @@ import { smoothstep } from "./math";
 
 export interface IBLHandle {
   update(scene: Scene, s: number, atmo: Atmosphere, hemi: HemisphereLight): void;
+  /** Makes one of the skies still missing. Call it once per frame, before drawing. */
+  advance(): void;
   dispose(): void;
 }
 
@@ -55,12 +58,15 @@ const SKY_FRAG = /* glsl */ `
   }
 `;
 
-export function createIBL(renderer: WebGLRenderer): IBLHandle {
+/** The keyframe nearest to a place on the river. */
+const nearest = (s: number) =>
+  PRESET_S.reduce((best, p, i) => (Math.abs(p - s) < Math.abs(PRESET_S[best] - s) ? i : best), 0);
+
+export function createIBL(renderer: WebGLRenderer, from: number): IBLHandle {
   if (typeof PMREMGenerator === "undefined") {
-    return { update() {}, dispose() {} };
+    return { update() {}, advance() {}, dispose() {} };
   }
   const pmrem = new PMREMGenerator(renderer);
-  pmrem.compileEquirectangularShader();
 
   const mat = new ShaderMaterial({
     vertexShader: SKY_VERT,
@@ -82,41 +88,45 @@ export function createIBL(renderer: WebGLRenderer): IBLHandle {
   envScene.add(dome);
 
   const probe = createAtmosphere();
-  const targets: WebGLRenderTarget[] = [];
-  for (const s of PRESET_S) {
-    sampleAtmosphere(s, probe);
+  const targets: (WebGLRenderTarget | undefined)[] = PRESET_S.map(() => undefined);
+  let working = true;
+  const make = (i: number) => {
+    sampleAtmosphere(PRESET_S[i], probe);
     mat.uniforms.uZenith.value.copy(probe.zenith);
     mat.uniforms.uHorizon.value.copy(probe.horizon);
     mat.uniforms.uGround.value.copy(probe.ground);
     mat.uniforms.uSunDir.value.copy(probe.sunDir);
     mat.uniforms.uSunColor.value.copy(probe.sun);
     mat.uniforms.uNight.value = probe.night;
-    targets.push(pmrem.fromScene(envScene, 0.035));
-  }
-
-  dome.geometry.dispose();
-  mat.dispose();
-  pmrem.dispose();
+    return (targets[i] = pmrem.fromScene(envScene, 0.035));
+  };
+  const finish = () => {
+    if (!working) return;
+    working = false;
+    dome.geometry.dispose();
+    mat.dispose();
+    pmrem.dispose();
+  };
+  make(nearest(from));
 
   return {
     update(scene: Scene, s: number, atmo: Atmosphere, hemi: HemisphereLight) {
-      let best = 0;
-      let bestD = Infinity;
-      for (let i = 0; i < PRESET_S.length; i++) {
-        const d = Math.abs(s - PRESET_S[i]);
-        if (d < bestD) {
-          bestD = d;
-          best = i;
-        }
-      }
-      const nextTex = targets[best]?.texture ?? null;
-      if (scene.environment !== nextTex) scene.environment = nextTex;
+      const best = nearest(s);
+      const { texture } = targets[best] ?? make(best);
+      if (scene.environment !== texture) scene.environment = texture;
       // The sky fills the shadows: more by day, less as the lamps take over.
       scene.environmentIntensity = 0.30 + 0.04 * (1 - smoothstep(0.55, 0.95, atmo.night));
       hemi.intensity = atmo.hemiI;
     },
+    advance() {
+      if (!working) return;
+      const missing = targets.indexOf(undefined);
+      if (missing < 0) finish();
+      else make(missing);
+    },
     dispose() {
-      for (const rt of targets) rt.dispose();
+      finish();
+      for (const rt of targets) rt?.dispose();
       targets.length = 0;
     },
   };

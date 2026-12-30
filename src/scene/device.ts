@@ -13,18 +13,27 @@ export interface Device {
 
 let known: Device | undefined;
 
+/**
+ * Opens the context the river is drawn on, and asks it. Three finds it already open on the canvas.
+ * Opening another one only to ask made the visitor wait twice, up to half a second each.
+ * Three asks for these same attributes: keep them alike.
+ */
+const context = (phone: boolean) =>
+  document.querySelector<HTMLCanvasElement>("#scene")?.getContext("webgl2", {
+    alpha: true, depth: true, stencil: false, antialias: phone, powerPreference: "default",
+  });
+
 export function device(): Device {
   if (known) return known;
+  const phone = matchMedia("(pointer: coarse)").matches || Math.min(screen.width, screen.height) < 700;
   let gpu = "";
   try {
-    const gl = document.createElement("canvas").getContext("webgl2");
+    const gl = context(phone);
     if (gl) {
       const info = gl.getExtension("WEBGL_debug_renderer_info");
       gpu = String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)) || "unknown";
-      gl.getExtension("WEBGL_lose_context")?.loseContext();
     }
   } catch { /* no 3D here */ }
-  const phone = matchMedia("(pointer: coarse)").matches || Math.min(screen.width, screen.height) < 700;
   return (known = {
     gpu,
     phone,
